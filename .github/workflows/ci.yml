@@ -1,0 +1,58 @@
+name: CI & Deployment Database Integrity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-and-integrity:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: brd_user
+          POSTGRES_PASSWORD: brd_secure_password
+          POSTGRES_DB: brd_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://brd_user:brd_secure_password@localhost:5432/brd_db
+      JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-32-chars
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install fastapi "uvicorn[standard]" "psycopg[binary,pool]" "pydantic[email]" pydantic-settings "python-jose[cryptography]" bcrypt pyotp python-multipart httpx beautifulsoup4 lxml scrapy pypdf pdfplumber openpyxl pytest pytest-asyncio
+      - name: Apply PostgreSQL Migrations & Integrity Check
+        run: |
+          python scripts/migrate.py
+          python scripts/run_pipeline.py integrity_check
+      - name: Run Test Suite
+        run: pytest -v
+
+  frontend-typecheck:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npx next typegen && ./node_modules/.bin/tsc --noEmit

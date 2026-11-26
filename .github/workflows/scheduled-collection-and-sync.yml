@@ -1,0 +1,57 @@
+name: Scheduled Research Collection & Scholarly Sync
+
+on:
+  schedule:
+    # Weekly: Institutional source monitoring (Mondays 02:00 UTC)
+    - cron: "0 2 * * 1"
+    # Weekly: Duplicate researcher identity detection (Wednesdays 03:00 UTC)
+    - cron: "0 3 * * 3"
+    # Monthly: Institutional staff collection & ROR sync (1st of month 03:00 UTC)
+    - cron: "0 3 1 * *"
+    # Monthly: OpenAlex, ORCID, Crossref & PubMed scholarly sync (5th of month 04:00 UTC)
+    - cron: "0 4 5 * *"
+    # Monthly: Stale profile & 6-12 month employment re-verification check (15th of month 02:00 UTC)
+    - cron: "0 2 15 * *"
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Workflow task to execute"
+        required: true
+        default: "source_monitor"
+        type: choice
+        options:
+          - source_monitor
+          - duplicate_scan
+          - orcid_discovery
+          - pubmed_crossref_sync
+          - integrity_check
+
+jobs:
+  execute-scheduled-pipeline:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+      NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
+      BRD_CONTACT_EMAIL: ${{ secrets.BRD_CONTACT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install collector dependencies
+        run: |
+          pip install "psycopg[binary,pool]" httpx beautifulsoup4 lxml scrapy pypdf pdfplumber openpyxl
+      - name: Run Scheduled BRD Pipeline Task (Stages Candidates Only — Never Auto-Publishes)
+        run: |
+          TASK="${{ github.event.inputs.task }}"
+          if [ -z "$TASK" ]; then
+            case "${{ github.event.schedule }}" in
+              "0 2 * * 1") TASK="source_monitor" ;;
+              "0 3 * * 3") TASK="duplicate_scan" ;;
+              "0 4 5 * *") TASK="pubmed_crossref_sync" ;;
+              "0 2 15 * *") TASK="integrity_check" ;;
+              *) TASK="orcid_discovery" ;;
+            esac
+          fi
+          python scripts/run_pipeline.py "$TASK"

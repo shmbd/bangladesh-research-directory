@@ -1,0 +1,27 @@
+{
+  "default_polite_headers": {
+    "User-Agent": "BangladeshResearchDirectory/1.0 (+https://brd.org.bd; mailto:directory-ops@brd.org.bd)"
+  },
+  "respect_robots_txt": true,
+  "auto_publish": false,
+  "supported_extractors": [
+    "html_bs4",
+    "js_playwright",
+    "pdf_extract",
+    "import_csv_xlsx_json",
+    "api_openalex",
+    "api_orcid",
+    "api_crossref",
+    "api_pubmed",
+    "api_ror"
+  ],
+  "curated_institutional_hierarchies": [
+    "University of Dhaka",
+    "Bangladesh University of Engineering and Technology",
+    "Bangladesh Agricultural University",
+    "icddr,b",
+    "Bangladesh Council of Scientific and Industrial Research",
+    "Bangladesh Rice Research Institute",
+    "North South University"
+  ]
+}

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bangladesh Research Directory (BRD) — National Scientists, Researchers &amp; Academicians Database</title>
+  <meta name="description" content="Comprehensive, evidence-verified national research intelligence platform documenting scientists, researchers, academicians, universities, research institutes, and scholarly publications in Bangladesh." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="utility-bar">
+    <div class="container utility-inner">
+      <span>National Research Intelligence Infrastructure — Powered by Cloudflare Edge &amp; Open Scholarly Registries</span>
+      <div style="display:flex;gap:1rem;align-items:center;">
+        <button id="btn-util-claim" class="btn-secondary" style="padding:0.2rem 0.6rem;font-size:0.74rem;">Claim / Submit Profile</button>
+        <button id="btn-util-admin" class="btn-secondary" style="padding:0.2rem 0.6rem;font-size:0.74rem;">Admin Console</button>
+      </div>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="container">
+      <div class="header-inner">
+        <button id="btn-brand-home" class="brand">
+          <div class="brand-mark">BRD</div>
+          <div>
+            <div class="serif" style="font-size:1.15rem;font-weight:700;">Bangladesh Research Directory</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);">Scientists, Researchers &amp; Academicians Database</div>
+          </div>
+        </button>
+        <button id="btn-theme-toggle" class="btn-secondary" aria-label="Toggle color theme">Dark / Light</button>
+      </div>
+      <nav id="primary-nav" class="nav-bar" aria-label="Primary navigation"></nav>
+    </div>
+  </header>
+
+  <main id="app" class="container" style="padding-top:1.75rem;padding-bottom:3rem;"></main>
+
+  <footer class="site-footer">
+    <div class="container utility-inner">
+      <span>Bangladesh Research Directory (BRD) — Evidence-Based Scholarly Registry (ROR, ORCID, Crossref, PubMed, OpenAlex)</span>
+      <span>Zero fabricated records · Historical affiliations preserved · PII protected</span>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

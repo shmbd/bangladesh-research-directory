@@ -1,0 +1,267 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Bangladesh Research Directory (BRD) — Core Academic Design System
+   Curated HSL tokens, Light & Dark theme parity, scholarly serif + clean sans,
+   high-contrast verification badges, and accessible focus states.
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  --bg-canvas: hsl(150 18% 98%);
+  --bg-surface: hsl(0 0% 100%);
+  --bg-subtle: hsl(155 16% 95%);
+  --bg-elevated: hsl(155 14% 92%);
+
+  --text-primary: hsl(165 30% 11%);
+  --text-secondary: hsl(165 14% 32%);
+  --text-muted: hsl(165 10% 46%);
+
+  --border-subtle: hsl(160 14% 87%);
+  --border-strong: hsl(160 16% 76%);
+
+  /* Authoritative Bangladesh Research Emerald & Warm Terracotta/Ochre Accents */
+  --accent-primary: hsl(162 72% 23%);
+  --accent-primary-hover: hsl(162 76% 18%);
+  --accent-primary-fg: hsl(0 0% 100%);
+  --accent-soft: hsl(160 44% 93%);
+  --accent-soft-fg: hsl(162 74% 20%);
+
+  /* Verification Status Tokens */
+  --status-verified-bg: hsl(156 54% 92%);
+  --status-verified-fg: hsl(158 76% 21%);
+  --status-verified-border: hsl(156 45% 76%);
+
+  --status-partial-bg: hsl(38 88% 93%);
+  --status-partial-fg: hsl(32 84% 28%);
+  --status-partial-border: hsl(38 72% 76%);
+
+  --status-unverified-bg: hsl(210 16% 93%);
+  --status-unverified-fg: hsl(215 18% 34%);
+  --status-unverified-border: hsl(210 16% 80%);
+
+  --status-disputed-bg: hsl(4 78% 94%);
+  --status-disputed-fg: hsl(4 70% 34%);
+  --status-disputed-border: hsl(4 62% 80%);
+
+  --shadow-card: 0 1px 2px rgba(12, 32, 27, 0.04), 0 4px 12px rgba(12, 32, 27, 0.03);
+  --shadow-card-hover: 0 4px 16px rgba(12, 32, 27, 0.08);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: hsl(168 24% 7%);
+  --bg-surface: hsl(168 20% 10.5%);
+  --bg-subtle: hsl(168 18% 14%);
+  --bg-elevated: hsl(168 16% 17.5%);
+
+  --text-primary: hsl(155 20% 94%);
+  --text-secondary: hsl(158 12% 74%);
+  --text-muted: hsl(160 9% 56%);
+
+  --border-subtle: hsl(166 15% 19%);
+  --border-strong: hsl(166 15% 28%);
+
+  --accent-primary: hsl(158 56% 44%);
+  --accent-primary-hover: hsl(158 58% 50%);
+  --accent-primary-fg: hsl(168 30% 7%);
+  --accent-soft: hsl(162 42% 16%);
+  --accent-soft-fg: hsl(156 62% 72%);
+
+  --status-verified-bg: hsl(158 48% 15%);
+  --status-verified-fg: hsl(154 64% 74%);
+  --status-verified-border: hsl(158 40% 26%);
+
+  --status-partial-bg: hsl(36 52% 16%);
+  --status-partial-fg: hsl(40 86% 74%);
+  --status-partial-border: hsl(36 45% 28%);
+
+  --status-unverified-bg: hsl(200 14% 17%);
+  --status-unverified-fg: hsl(200 14% 74%);
+  --status-unverified-border: hsl(200 14% 27%);
+
+  --status-disputed-bg: hsl(4 48% 18%);
+  --status-disputed-fg: hsl(4 82% 78%);
+  --status-disputed-border: hsl(4 42% 30%);
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-card-hover: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --font-serif: var(--font-source-serif), Georgia, Cambria, serif;
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reusable Semantic Design System Components */
+.brd-container {
+  width: 100%;
+  max-width: 82rem;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+@media (min-width: 768px) {
+  .brd-container {
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+
+.brd-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.625rem;
+  box-shadow: var(--shadow-card);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.brd-card-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.brd-input,
+.brd-select,
+.brd-textarea {
+  width: 100%;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  padding: 0.575rem 0.85rem;
+  font-size: 0.925rem;
+  line-height: 1.4;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.brd-input:focus,
+.brd-select:focus,
+.brd-textarea:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.brd-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  font-weight: 600;
+  font-size: 0.885rem;
+  padding: 0.575rem 1.1rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.brd-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-primary-hover);
+}
+
+.brd-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.brd-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.875rem;
+  padding: 0.55rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.brd-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-subtle);
+}
+
+.brd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.175rem 0.575rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.brd-badge-verified {
+  background-color: var(--status-verified-bg);
+  color: var(--status-verified-fg);
+  border: 1px solid var(--status-verified-border);
+}
+
+.brd-badge-partial {
+  background-color: var(--status-partial-bg);
+  color: var(--status-partial-fg);
+  border: 1px solid var(--status-partial-border);
+}
+
+.brd-badge-unverified {
+  background-color: var(--status-unverified-bg);
+  color: var(--status-unverified-fg);
+  border: 1px solid var(--status-unverified-border);
+}
+
+.brd-badge-disputed {
+  background-color: var(--status-disputed-bg);
+  color: var(--status-disputed-fg);
+  border: 1px solid var(--status-disputed-border);
+}
+
+.brd-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bangladesh-research-directory",
+  "main": "cloudflare/src/worker.ts",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./cloudflare/public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "BRD_CONTACT_EMAIL": "directory-ops@brd.org.bd",
+    "ORCID_API_BASE_URL": "https://pub.orcid.org/v3.0",
+    "ROR_API_BASE_URL": "https://api.ror.org/v2",
+    "CROSSREF_API_BASE_URL": "https://api.crossref.org"
+  },
+  "triggers": {
+    "crons": [
+      "0 2 * * 1",
+      "0 4 5 * *"
+    ]
+  }
+  // Optional Cloudflare D1 binding for persistent edge writes (uncomment after `wrangler d1 create brd-edge-db`):
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "brd-edge-db",
+  //     "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+  //   }
+  // ]
+}
