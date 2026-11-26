@@ -1,0 +1,15 @@
+{
+  "name": "bangladesh-research-directory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bangladesh Research Directory (BRD) — National Scientists, Researchers & Academicians Platform",
+  "scripts": {
+    "build": "node -e \"const fs=require('fs'); fs.mkdirSync('dist',{recursive:true}); fs.cpSync('cloudflare/public','dist',{recursive:true}); console.log('Built static assets into dist/ and cloudflare/public/')\"",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.168.0"
+  }
+}
