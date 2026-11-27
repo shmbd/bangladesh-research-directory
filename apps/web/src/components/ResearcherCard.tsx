@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, Building2, MapPin } from "lucide-react";
+import { BookOpen, Building2, ExternalLink } from "lucide-react";
 import { VerificationBadge } from "./VerificationBadge";
 
 export interface ResearcherListItem {
@@ -15,6 +15,8 @@ export interface ResearcherListItem {
   primary_discipline_name?: string | null;
   research_interests?: string[];
   orcid?: string | null;
+  google_scholar_url?: string | null;
+  institutional_profile_url?: string | null;
   city?: string | null;
   division?: string | null;
   publication_count?: number;
@@ -28,6 +30,7 @@ export function ResearcherCard({ item }: { item: ResearcherListItem }) {
   return (
     <article className="brd-card brd-card-interactive p-5 flex flex-col justify-between gap-4">
       <div>
+        {/* Name & Designation */}
         <div className="flex items-start justify-between gap-3">
           <div>
             <Link
@@ -40,69 +43,103 @@ export function ResearcherCard({ item }: { item: ResearcherListItem }) {
               className="text-sm font-medium mt-0.5"
               style={{ color: "var(--text-secondary)" }}
             >
-              {item.current_designation || item.category_name || "Researcher"}
+              {item.current_designation || item.category_name || "Faculty Member"}
             </p>
           </div>
           <VerificationBadge status={item.verification_status} />
         </div>
 
+        {/* Department & Institution */}
         <div
-          className="mt-3 space-y-1.5 text-sm"
+          className="mt-2.5 space-y-1 text-xs"
           style={{ color: "var(--text-secondary)" }}
         >
-          {item.institution_name && (
-            <div className="flex items-start gap-2">
-              <Building2 className="h-4 w-4 mt-0.5 shrink-0" style={{ color: "var(--text-muted)" }} />
-              {item.institution_slug ? (
-                <Link
-                  href={`/institutions/${item.institution_slug}`}
-                  className="hover:underline font-medium"
-                >
-                  {item.institution_name}
-                  {item.institution_short_name ? ` (${item.institution_short_name})` : ""}
-                </Link>
-              ) : (
-                <span>{item.institution_name}</span>
-              )}
-            </div>
-          )}
-
-          {item.department_name && (
-            <div className="text-xs pl-6" style={{ color: "var(--text-muted)" }}>
-              {item.department_name}
-            </div>
-          )}
-
-          {(item.city || item.division) && (
-            <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
-              <MapPin className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {[item.city, item.division ? `${item.division} Division` : null]
-                  .filter(Boolean)
-                  .join(", ")}
-              </span>
-            </div>
-          )}
+          <div className="flex items-start gap-1.5">
+            <Building2 className="h-3.5 w-3.5 mt-0.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+            <span>
+              {item.department_name ? `${item.department_name} · ` : ""}
+              <strong style={{ color: "var(--text-primary)" }}>
+                {item.institution_short_name || item.institution_name || "University of Dhaka"}
+              </strong>
+            </span>
+          </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {item.primary_discipline_name && (
-            <span
-              className="brd-tag font-medium"
+        {/* Research Area */}
+        <div className="mt-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: "var(--text-muted)" }}>
+            Research Area
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {item.primary_discipline_name && (
+              <span
+                className="brd-tag font-medium"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent-soft-fg)",
+                  borderColor: "transparent",
+                }}
+              >
+                {item.primary_discipline_name}
+              </span>
+            )}
+            {interests.map((tag) => (
+              <span key={tag} className="brd-tag">
+                {tag.length > 42 ? `${tag.slice(0, 40)}…` : tag}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Google Scholar & ORCID iD Direct Links */}
+        <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
+          {item.google_scholar_url ? (
+            <a
+              href={item.google_scholar_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-medium hover:underline"
               style={{
-                backgroundColor: "var(--accent-soft)",
-                color: "var(--accent-soft-fg)",
-                borderColor: "transparent",
+                borderColor: "var(--border-strong)",
+                color: "var(--accent-primary)",
+                backgroundColor: "var(--bg-subtle)",
               }}
             >
-              {item.primary_discipline_name}
+              Google Scholar
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded border text-[11px]"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+            >
+              Google Scholar: —
             </span>
           )}
-          {interests.map((tag) => (
-            <span key={tag} className="brd-tag">
-              {tag.length > 38 ? `${tag.slice(0, 36)}…` : tag}
+
+          {item.orcid ? (
+            <a
+              href={`https://orcid.org/${item.orcid}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-mono text-[11px] font-medium hover:underline"
+              style={{
+                borderColor: "var(--border-strong)",
+                color: "var(--accent-primary)",
+                backgroundColor: "var(--bg-subtle)",
+              }}
+            >
+              ORCID: {item.orcid}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded border font-mono text-[11px]"
+              style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+            >
+              ORCID: —
             </span>
-          ))}
+          )}
         </div>
       </div>
 
@@ -113,23 +150,16 @@ export function ResearcherCard({ item }: { item: ResearcherListItem }) {
           color: "var(--text-muted)",
         }}
       >
-        <div className="flex items-center gap-3 tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <BookOpen className="h-3.5 w-3.5" />
-            {item.publication_count ?? 0} publications
-          </span>
-          {item.orcid && (
-            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
-              ORCID {item.orcid}
-            </span>
-          )}
-        </div>
+        <span className="inline-flex items-center gap-1 font-mono tabular-nums font-medium" style={{ color: "var(--text-secondary)" }}>
+          <BookOpen className="h-3.5 w-3.5" />
+          {item.publication_count ?? 0} publications
+        </span>
         <Link
           href={`/researchers/${item.slug}`}
           className="font-semibold hover:underline"
           style={{ color: "var(--accent-primary)" }}
         >
-          View Profile →
+          Full Profile →
         </Link>
       </div>
     </article>

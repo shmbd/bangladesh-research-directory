@@ -29,6 +29,8 @@ export default async function ResearchersDirectoryPage({
     "department",
     "category_slug",
     "discipline",
+    "has_google_scholar",
+    "has_orcid",
     "min_publications",
     "sort_by",
   ]) {
@@ -52,7 +54,7 @@ export default async function ResearchersDirectoryPage({
       })),
       apiFetch<{ items: any[] }>("/categories").catch(() => ({ items: [] })),
       apiFetch<{ flat: any[] }>("/disciplines").catch(() => ({ flat: [] })),
-      apiFetch<{ items: any[] }>("/departments?page_size=80").catch(() => ({
+      apiFetch<{ items: any[] }>("/departments?page_size=100").catch(() => ({
         items: [],
       })),
     ]);
@@ -76,7 +78,7 @@ export default async function ResearchersDirectoryPage({
         </div>
         <h1 className="text-3xl font-bold">Researchers / Academicians</h1>
         <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
-          Verified University of Dhaka faculty members (Assistant Professors, Associate Professors, and Professors) with at least 10 indexed publications.
+          Official University of Dhaka faculty profiles displaying Name, Designation, Google Scholar, ORCID iD, and Research Area (Assistant Professor+ with &ge;10 publications).
         </p>
       </div>
 
@@ -105,7 +107,7 @@ export default async function ResearchersDirectoryPage({
 
             <div>
               <label htmlFor="filter-q" className="block text-xs font-semibold mb-1">
-                Name, Topic, or ORCID
+                Name, Research Area, or ORCID
               </label>
               <div className="relative">
                 <Search
@@ -116,7 +118,7 @@ export default async function ResearchersDirectoryPage({
                   id="filter-q"
                   name="q"
                   defaultValue={sp.q || ""}
-                  placeholder="e.g. chemistry, 0000-0002..."
+                  placeholder="e.g. catalysis, 0000-0002..."
                   className="brd-input !pl-8"
                 />
               </div>
@@ -162,7 +164,7 @@ export default async function ResearchersDirectoryPage({
 
             <div>
               <label htmlFor="filter-dept" className="block text-xs font-semibold mb-1">
-                DU Department / Institute
+                DU Department
               </label>
               <select
                 id="filter-dept"
@@ -177,6 +179,37 @@ export default async function ResearchersDirectoryPage({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="filter-scholar" className="block text-xs font-semibold mb-1">
+                  Google Scholar
+                </label>
+                <select
+                  id="filter-scholar"
+                  name="has_google_scholar"
+                  defaultValue={sp.has_google_scholar || ""}
+                  className="brd-select"
+                >
+                  <option value="">Any</option>
+                  <option value="true">Has Scholar</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="filter-orcid" className="block text-xs font-semibold mb-1">
+                  ORCID iD
+                </label>
+                <select
+                  id="filter-orcid"
+                  name="has_orcid"
+                  defaultValue={sp.has_orcid || ""}
+                  className="brd-select"
+                >
+                  <option value="">Any</option>
+                  <option value="true">Has ORCID</option>
+                </select>
+              </div>
             </div>
 
             <div>

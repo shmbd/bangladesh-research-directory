@@ -31,3 +31,4 @@ backups/
 uploads/
 tmp/
 .DS_Store
+data/du_faculty_enriched_cache.json

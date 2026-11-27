@@ -142,6 +142,8 @@ export default {
       const dept = (url.searchParams.get("department") || "").toLowerCase().trim();
       const catSlug = url.searchParams.get("category_slug") || "";
       const disc = (url.searchParams.get("discipline") || "").toLowerCase().trim();
+      const hasOrcid = url.searchParams.get("has_orcid");
+      const hasScholar = url.searchParams.get("has_google_scholar");
       const minPubs = Math.max(
         MIN_PUBLICATION_COUNT,
         Number(url.searchParams.get("min_publications") || String(MIN_PUBLICATION_COUNT))
@@ -156,6 +158,8 @@ export default {
 
       const filtered = allResearchers.filter((r: any) => {
         if (Number(r.publication_count || 0) < minPubs) return false;
+        if (hasOrcid === "true" && !r.orcid) return false;
+        if (hasScholar === "true" && !r.google_scholar_url) return false;
         if (
           instId &&
           String(r.current_institution_id).toLowerCase() !== instId &&

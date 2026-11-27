@@ -44,12 +44,15 @@ let searchState = {
   category_slug: "",
   discipline: "",
   department: "",
+  has_google_scholar: "",
+  has_orcid: "",
   min_publications: "10",
   sort_by: "publications",
+  page: 1,
 };
 let chartState = {
-  fieldMode: "all", // "all" | "primary"
-  fieldSort: "researchers", // "researchers" | "publications"
+  fieldMode: "all",
+  fieldSort: "researchers",
   selectedFieldSlug: "",
 };
 
@@ -66,9 +69,59 @@ function esc(str) {
 
 function renderBadge(status) {
   if (status === "verified") {
-    return `<span class="badge badge-verified">Verified</span>`;
+    return `<span class="badge badge-verified">DU Verified</span>`;
   }
   return `<span class="badge badge-partial">ORCID Verified</span>`;
+}
+
+function renderResearcherCard(r) {
+  const areas = (r.research_interests || []).slice(0, 3);
+  const scholarHtml = r.google_scholar_url
+    ? `<a href="${esc(r.google_scholar_url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()" class="tag" style="color:var(--accent-primary);border-color:var(--border-strong);font-weight:600;text-decoration:none;">Google Scholar ↗</a>`
+    : `<span class="tag" style="color:var(--text-muted);">Google Scholar: —</span>`;
+  const orcidHtml = r.orcid
+    ? `<a href="https://orcid.org/${esc(r.orcid)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()" class="tag mono" style="color:var(--accent-primary);border-color:var(--border-strong);font-weight:600;text-decoration:none;">ORCID: ${esc(r.orcid)} ↗</a>`
+    : `<span class="tag mono" style="color:var(--text-muted);">ORCID: —</span>`;
+
+  return `
+    <article class="card card-interactive" style="display:flex;flex-direction:column;justify-content:space-between;gap:0.85rem;" onclick="navigate('profile',{slug:'${esc(r.slug)}'})">
+      <div>
+        <div class="utility-inner" style="align-items:flex-start;margin-bottom:0.3rem;">
+          <div>
+            <strong class="serif" style="font-size:1.06rem;display:block;">${esc(r.full_name)}</strong>
+            <div style="font-size:0.83rem;font-weight:500;color:var(--text-secondary);margin-top:0.12rem;">${esc(r.current_designation || "Faculty Member")}</div>
+          </div>
+          ${renderBadge(r.verification_status)}
+        </div>
+
+        <div style="font-size:0.77rem;color:var(--text-muted);margin-top:0.25rem;">
+          ${esc(r.department_name ? r.department_name + " · " : "")}<strong style="color:var(--text-secondary);">${esc(r.institution_short_name || r.institution_name || "University of Dhaka")}</strong>
+        </div>
+
+        <div style="margin-top:0.65rem;">
+          <div style="font-size:0.67rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:0.3rem;">Research Area</div>
+          <div style="display:flex;gap:0.32rem;flex-wrap:wrap;">
+            ${r.primary_discipline_name ? `<span class="tag" style="background:var(--accent-soft);color:var(--accent-soft-fg);border-color:transparent;font-weight:600;">${esc(r.primary_discipline_name)}</span>` : ""}
+            ${areas
+              .map(
+                (a) =>
+                  `<span class="tag">${esc(a.length > 40 ? a.slice(0, 38) + "…" : a)}</span>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div style="margin-top:0.7rem;display:flex;gap:0.4rem;flex-wrap:wrap;">
+          ${scholarHtml}
+          ${orcidHtml}
+        </div>
+      </div>
+
+      <div style="padding-top:0.6rem;border-top:1px solid var(--border-subtle);font-size:0.76rem;color:var(--text-muted);" class="utility-inner mono">
+        <span><strong>${r.publication_count ?? 0}</strong> publications</span>
+        <strong style="color:var(--accent-primary);font-family:Inter,sans-serif;">Full Profile →</strong>
+      </div>
+    </article>`;
 }
 
 async function getSeed() {
@@ -101,18 +154,24 @@ async function fallbackStaticApi(path) {
     const disc = (u.searchParams.get("discipline") || "").toLowerCase().trim();
     const catSlug = u.searchParams.get("category_slug") || "";
     const dept = (u.searchParams.get("department") || "").toLowerCase().trim();
+    const hasScholar = u.searchParams.get("has_google_scholar");
+    const hasOrcid = u.searchParams.get("has_orcid");
     const minPubs = Math.max(
       MIN_PUBLICATIONS,
       Number(u.searchParams.get("min_publications") || "10")
     );
     const sortBy = u.searchParams.get("sort_by") || "publications";
+    const page = Math.max(1, Number(u.searchParams.get("page") || "1"));
+    const pageSize = Math.min(100, Math.max(1, Number(u.searchParams.get("page_size") || "24")));
 
     if (catSlug && !ELIGIBLE_RANK_SLUGS.has(catSlug)) {
-      return { total: 0, items: [] };
+      return { page: 1, page_size: pageSize, total: 0, total_pages: 1, items: [] };
     }
 
-    const items = allRes.filter((r) => {
+    const filtered = allRes.filter((r) => {
       if (Number(r.publication_count || 0) < minPubs) return false;
+      if (hasScholar === "true" && !r.google_scholar_url) return false;
+      if (hasOrcid === "true" && !r.orcid) return false;
       if (catSlug && r.primary_category_slug !== catSlug) return false;
       if (dept && !String(r.department_name || "").toLowerCase().includes(dept)) return false;
       if (disc) {
@@ -126,7 +185,7 @@ async function fallbackStaticApi(path) {
       return q.split(/\s+/).every((t) => hay.includes(t));
     });
 
-    items.sort((a, b) => {
+    filtered.sort((a, b) => {
       if (sortBy === "name") return String(a.full_name).localeCompare(String(b.full_name));
       return (
         Number(b.publication_count || 0) - Number(a.publication_count || 0) ||
@@ -134,7 +193,17 @@ async function fallbackStaticApi(path) {
       );
     });
 
-    return { total: items.length, items };
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * pageSize;
+    return {
+      page: safePage,
+      page_size: pageSize,
+      total,
+      total_pages: totalPages,
+      items: filtered.slice(start, start + pageSize),
+    };
   }
   if (p.startsWith("/researchers/")) {
     const slug = decodeURIComponent(p.split("/").pop());
@@ -272,7 +341,7 @@ function buildFieldChartHtml(stats) {
         <div class="utility-inner" style="margin-bottom:0.32rem;gap:0.4rem;">
           <span style="font-size:0.84rem;font-weight:500;">${esc(f.name)}</span>
           <span class="mono" style="font-size:0.75rem;color:var(--text-muted);">
-            <strong style="color:var(--text-primary);">${f.researcher_count}</strong> researchers · ${f.publication_count} pubs
+            <strong style="color:var(--text-primary);">${f.researcher_count}</strong> researchers · ${Number(f.publication_count || 0).toLocaleString()} pubs
           </span>
         </div>
         <div class="bar-track">
@@ -345,7 +414,10 @@ window.filterByField = function (slug) {
     discipline: slug,
     category_slug: "",
     department: "",
+    has_google_scholar: "",
+    has_orcid: "",
     min_publications: "10",
+    page: 1,
   });
 };
 
@@ -355,7 +427,10 @@ window.filterByRank = function (catSlug) {
     discipline: "",
     category_slug: catSlug,
     department: "",
+    has_google_scholar: "",
+    has_orcid: "",
     min_publications: "10",
+    page: 1,
   });
 };
 
@@ -365,7 +440,10 @@ window.filterByMinPubs = function (minP) {
     discipline: "",
     category_slug: "",
     department: "",
+    has_google_scholar: "",
+    has_orcid: "",
     min_publications: String(minP),
+    page: 1,
   });
 };
 
@@ -375,7 +453,10 @@ window.filterByDept = function (dept) {
     discipline: "",
     category_slug: "",
     department: dept,
+    has_google_scholar: "",
+    has_orcid: "",
     min_publications: "10",
+    page: 1,
   });
 };
 
@@ -416,7 +497,7 @@ function buildRankDonutHtml(stats) {
           <span class="mono">${cnt} (${pct}%)</span>
         </div>
         <div class="utility-inner mono" style="font-size:0.71rem;color:var(--text-muted);margin-top:0.2rem;">
-          <span>${r.publication_sum} total pubs</span>
+          <span>${Number(r.publication_sum || 0).toLocaleString()} total pubs</span>
           <span>${r.avg_publications} avg/faculty</span>
         </div>
       </button>`;
@@ -474,7 +555,7 @@ function buildPubHistogramHtml(stats) {
     <div>
       <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--accent-primary);">Publication Volume</div>
       <h3 style="font-size:1.15rem;margin-top:0.15rem;">Output Brackets (&ge;10 Pubs)</h3>
-      <p style="font-size:0.76rem;color:var(--text-secondary);margin-top:0.15rem;">Minimum 10 deduplicated scholarly works enforced.</p>
+      <p style="font-size:0.76rem;color:var(--text-secondary);margin-top:0.15rem;">Minimum 10 scholarly publications enforced across all faculty.</p>
       <div class="histogram-wrap">
         ${cols}
       </div>
@@ -508,7 +589,7 @@ function buildDeptChartHtml(stats) {
   return `
     <div>
       <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--accent-primary);">Departmental Concentration</div>
-      <h3 style="font-size:1.15rem;margin-top:0.15rem;">Leading DU Departments &amp; Units</h3>
+      <h3 style="font-size:1.15rem;margin-top:0.15rem;">Leading DU Departments</h3>
       <p style="font-size:0.76rem;color:var(--text-secondary);margin-top:0.15rem;">Ranked by qualifying faculty count at University of Dhaka.</p>
       <div style="margin-top:0.7rem;">
         ${rows}
@@ -536,21 +617,20 @@ async function renderHome(root) {
       </div>
       <h1 style="font-size:2.05rem;max-width:48rem;">Bangladesh Research Directory &amp; Faculty Analytics</h1>
       <p style="margin-top:0.65rem;color:var(--text-secondary);max-width:46rem;font-size:0.94rem;">
-        Explore verified <strong>University of Dhaka (DU)</strong> academicians holding the rank of
-        <strong>Assistant Professor, Associate Professor, or Professor</strong> with at least
-        <strong>10 peer-reviewed scholarly publications</strong>, organized across Research Fields and departments.
+        Official <strong>University of Dhaka (DU)</strong> faculty profiles with <strong>Name, Designation, Google Scholar, ORCID iD, and Research Area</strong>
+        for all academicians holding the rank of <strong>Assistant Professor+</strong> with <strong>&ge;10 publications</strong>.
       </p>
 
       <form id="home-search-form" style="margin-top:1.15rem;display:flex;gap:0.6rem;max-width:42rem;flex-wrap:wrap;">
-        <input id="home-q" class="input" style="flex:1;min-width:240px;" placeholder="Search DU faculty by name, research field, department, or ORCID iD..." />
+        <input id="home-q" class="input" style="flex:1;min-width:240px;" placeholder="Search DU faculty by name, research area, department, or ORCID iD..." />
         <button type="submit" class="btn-primary">Search Academicians →</button>
       </form>
 
       <div class="grid-4" style="margin-top:1.4rem;">
-        <div class="card card-interactive" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',min_publications:'10'})">
+        <div class="card card-interactive" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',has_google_scholar:'',has_orcid:'',min_publications:'10',page:1})">
           <div style="font-size:0.74rem;color:var(--text-muted);">Qualifying DU Faculty</div>
           <div class="serif mono" style="font-size:1.85rem;font-weight:700;">${c.published_researchers ?? 0}</div>
-          <div style="font-size:0.72rem;color:var(--text-muted);">Asst. Prof+ &amp; &ge;10 publications</div>
+          <div style="font-size:0.72rem;color:var(--text-muted);">${c.with_google_scholar ?? 0} Scholar · ${c.with_orcid ?? 0} ORCID</div>
         </div>
         <div class="card card-interactive" onclick="navigate('fields')">
           <div style="font-size:0.74rem;color:var(--text-muted);">Active Research Fields</div>
@@ -563,19 +643,17 @@ async function renderHome(root) {
           <div style="font-size:0.72rem;color:var(--text-muted);">Avg ${c.avg_publications_per_faculty ?? 0} pubs per faculty</div>
         </div>
         <div class="card card-interactive" onclick="navigate('institutions')">
-          <div style="font-size:0.74rem;color:var(--text-muted);">DU Departments &amp; Units</div>
+          <div style="font-size:0.74rem;color:var(--text-muted);">DU Departments</div>
           <div class="serif mono" style="font-size:1.85rem;font-weight:700;">${c.departments_and_units ?? 0}</div>
           <div style="font-size:0.72rem;color:var(--text-muted);">${c.institutions_registered ?? 1} active institution (DU)</div>
         </div>
       </div>
     </section>
 
-    <!-- Primary Interactive Graph: Researchers per Research Field -->
     <section id="home-field-chart-card" class="card" style="padding:1.5rem;margin-bottom:1.25rem;">
       ${buildFieldChartHtml(stats)}
     </section>
 
-    <!-- Complementary Analytical Graphs: Rank Donut + Publication Brackets + Top DU Departments -->
     <section class="analytics-triad" style="margin-bottom:2rem;">
       <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
         ${buildRankDonutHtml(stats)}
@@ -588,39 +666,21 @@ async function renderHome(root) {
       </div>
     </section>
 
-    <!-- Featured Qualifying DU Faculty -->
     <section style="margin-bottom:2rem;">
       <div class="utility-inner" style="margin-bottom:0.9rem;">
         <div>
           <h2 style="font-size:1.4rem;">Featured University of Dhaka Academicians</h2>
-          <p style="font-size:0.82rem;color:var(--text-secondary);">Qualifying senior faculty meeting Assistant Professor+ rank and &ge;10 indexed publications.</p>
+          <p style="font-size:0.82rem;color:var(--text-secondary);">Profiles displaying Name, Designation, Google Scholar, ORCID iD, and Research Area.</p>
         </div>
-        <button type="button" class="btn-secondary" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',min_publications:'10'})">
+        <button type="button" class="btn-secondary" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',has_google_scholar:'',has_orcid:'',min_publications:'10',page:1})">
           All ${c.published_researchers ?? ""} Researchers / Academicians →
         </button>
       </div>
       <div class="grid-3">
-        ${(stats.recently_verified_profiles || [])
-          .map(
-            (r) => `
-          <article class="card card-interactive" onclick="navigate('profile',{slug:'${esc(r.slug)}'})">
-            <div class="utility-inner" style="margin-bottom:0.45rem;">
-              <strong class="serif" style="font-size:1.05rem;">${esc(r.full_name)}</strong>
-              ${renderBadge(r.verification_status)}
-            </div>
-            <div style="font-size:0.83rem;color:var(--text-secondary);">${esc(r.current_designation)} · ${esc(r.institution_short_name || r.institution_name)}</div>
-            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.2rem;">${esc(r.department_name || "")}</div>
-            <div style="margin-top:0.75rem;padding-top:0.6rem;border-top:1px solid var(--border-subtle);font-size:0.75rem;color:var(--text-muted);" class="utility-inner mono">
-              <span>${r.orcid ? "ORCID " + esc(r.orcid) : ""}</span>
-              <strong style="color:var(--accent-primary);">${r.publication_count ?? 0} pubs →</strong>
-            </div>
-          </article>`
-          )
-          .join("")}
+        ${(stats.recently_verified_profiles || []).map(renderResearcherCard).join("")}
       </div>
     </section>
 
-    <!-- Active Institutional Scope -->
     <section>
       <div class="utility-inner" style="margin-bottom:0.9rem;">
         <div>
@@ -639,7 +699,7 @@ async function renderHome(root) {
             <div style="font-size:0.82rem;color:var(--text-muted);margin-top:0.25rem;">${esc(i.city || "Dhaka")} · ROR: ${esc(i.ror_id || "")}</div>
             <div style="margin-top:0.75rem;padding-top:0.6rem;border-top:1px solid var(--border-subtle);font-size:0.78rem;color:var(--text-secondary);" class="utility-inner mono">
               <span><strong>${i.researcher_count ?? 0}</strong> qualifying faculty</span>
-              <span><strong>${i.unit_count ?? 0}</strong> departments &amp; institutes →</span>
+              <span><strong>${i.unit_count ?? 0}</strong> departments →</span>
             </div>
           </article>`
           )
@@ -655,7 +715,10 @@ async function renderHome(root) {
       discipline: "",
       category_slug: "",
       department: "",
+      has_google_scholar: "",
+      has_orcid: "",
       min_publications: "10",
+      page: 1,
     });
   };
 }
@@ -666,9 +729,12 @@ async function renderResearchers(root) {
   if (searchState.discipline) qp.set("discipline", searchState.discipline);
   if (searchState.category_slug) qp.set("category_slug", searchState.category_slug);
   if (searchState.department) qp.set("department", searchState.department);
+  if (searchState.has_google_scholar) qp.set("has_google_scholar", searchState.has_google_scholar);
+  if (searchState.has_orcid) qp.set("has_orcid", searchState.has_orcid);
   if (searchState.min_publications) qp.set("min_publications", searchState.min_publications);
   if (searchState.sort_by) qp.set("sort_by", searchState.sort_by);
-  qp.set("page_size", "100");
+  qp.set("page", String(searchState.page || 1));
+  qp.set("page_size", "24");
 
   const [data, discs, cats, depts] = await Promise.all([
     api(`/researchers?${qp.toString()}`),
@@ -688,14 +754,14 @@ async function renderResearchers(root) {
       </div>
       <h1 style="font-size:1.95rem;margin-top:0.15rem;">Researchers / Academicians (${data.total})</h1>
       <p style="color:var(--text-secondary);font-size:0.88rem;margin-top:0.2rem;">
-        Verified University of Dhaka faculty members (Assistant Professors, Associate Professors, and Professors) with at least 10 scholarly publications.
+        Official University of Dhaka researcher profiles with Name, Designation, Google Scholar, ORCID iD, and Research Area.
       </p>
     </div>
 
-    <form id="res-filter-form" class="card" style="margin-bottom:1.4rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:0.75rem;">
-      <input id="res-q" class="input" value="${esc(searchState.q)}" placeholder="Name, topic, or ORCID..." />
+    <form id="res-filter-form" class="card" style="margin-bottom:1.4rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:0.7rem;">
+      <input id="res-q" class="input" value="${esc(searchState.q)}" placeholder="Name, research area, ORCID..." />
       <select id="res-disc" class="select">
-        <option value="">All Active Research Fields</option>
+        <option value="">All Research Fields</option>
         ${activeDiscs
           .map(
             (d) =>
@@ -704,7 +770,7 @@ async function renderResearchers(root) {
           .join("")}
       </select>
       <select id="res-rank" class="select">
-        <option value="">All Qualifying Ranks (Asst. Prof+)</option>
+        <option value="">All Ranks (Asst. Prof+)</option>
         ${(cats.items || [])
           .map(
             (c) =>
@@ -720,6 +786,14 @@ async function renderResearchers(root) {
               `<option value="${esc(u.name)}" ${searchState.department === u.name ? "selected" : ""}>${esc(u.name)} (${u.researcher_count ?? 0})</option>`
           )
           .join("")}
+      </select>
+      <select id="res-scholar" class="select">
+        <option value="" ${!searchState.has_google_scholar ? "selected" : ""}>Google Scholar: Any</option>
+        <option value="true" ${searchState.has_google_scholar === "true" ? "selected" : ""}>Has Google Scholar</option>
+      </select>
+      <select id="res-orcid" class="select">
+        <option value="" ${!searchState.has_orcid ? "selected" : ""}>ORCID iD: Any</option>
+        <option value="true" ${searchState.has_orcid === "true" ? "selected" : ""}>Has ORCID iD</option>
       </select>
       <select id="res-minpubs" class="select">
         <option value="10" ${searchState.min_publications === "10" ? "selected" : ""}>Min 10 Publications</option>
@@ -737,28 +811,20 @@ async function renderResearchers(root) {
       ${
         (data.items || []).length === 0
           ? `<div class="card">No qualifying University of Dhaka faculty matched this filter combination.</div>`
-          : data.items
-              .map(
-                (r) => `
-          <article class="card card-interactive" onclick="navigate('profile',{slug:'${esc(r.slug)}'})">
-            <div class="utility-inner" style="margin-bottom:0.45rem;">
-              <strong class="serif" style="font-size:1.05rem;">${esc(r.full_name)}</strong>
-              ${renderBadge(r.verification_status)}
-            </div>
-            <div style="font-size:0.84rem;color:var(--text-secondary);">${esc(r.current_designation)} · ${esc(r.institution_short_name || r.institution_name)}</div>
-            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.2rem;">${esc(r.department_name || "")}</div>
-            <div style="margin-top:0.55rem;display:flex;gap:0.35rem;flex-wrap:wrap;">
-              ${r.primary_discipline_name ? `<span class="tag">${esc(r.primary_discipline_name)}</span>` : ""}
-            </div>
-            <div style="margin-top:0.8rem;padding-top:0.65rem;border-top:1px solid var(--border-subtle);font-size:0.75rem;color:var(--text-muted);" class="utility-inner mono">
-              <span>${r.orcid ? "ORCID " + esc(r.orcid) : ""}</span>
-              <strong style="color:var(--accent-primary);">${r.publication_count ?? 0} publications →</strong>
-            </div>
-          </article>`
-              )
-              .join("")
+          : data.items.map(renderResearcherCard).join("")
       }
     </div>
+
+    ${
+      data.total_pages > 1
+        ? `
+      <div style="margin-top:1.75rem;padding-top:1rem;border-top:1px solid var(--border-subtle);" class="utility-inner">
+        <button type="button" class="btn-secondary" ${data.page <= 1 ? "disabled style='opacity:0.45;cursor:default;'" : `onclick="navigate('researchers',{page:${data.page - 1}})"`}>← Previous</button>
+        <span class="mono" style="font-size:0.78rem;color:var(--text-muted);">Page ${data.page} of ${data.total_pages} (${data.total} qualifying faculty)</span>
+        <button type="button" class="btn-secondary" ${data.page >= data.total_pages ? "disabled style='opacity:0.45;cursor:default;'" : `onclick="navigate('researchers',{page:${data.page + 1}})"`}>Next →</button>
+      </div>`
+        : ""
+    }
   `;
 
   document.getElementById("res-filter-form").onsubmit = (e) => {
@@ -768,7 +834,10 @@ async function renderResearchers(root) {
       discipline: document.getElementById("res-disc").value,
       category_slug: document.getElementById("res-rank").value,
       department: document.getElementById("res-dept").value,
+      has_google_scholar: document.getElementById("res-scholar").value,
+      has_orcid: document.getElementById("res-orcid").value,
       min_publications: document.getElementById("res-minpubs").value,
+      page: 1,
     });
   };
   document.getElementById("res-reset").onclick = () =>
@@ -777,7 +846,10 @@ async function renderResearchers(root) {
       discipline: "",
       category_slug: "",
       department: "",
+      has_google_scholar: "",
+      has_orcid: "",
       min_publications: "10",
+      page: 1,
     });
 }
 
@@ -790,15 +862,44 @@ async function renderProfile(root, slug) {
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.6rem;">
         ${renderBadge(p.verification_status)}
         <span class="tag">${esc(p.current_designation || "Faculty Member")}</span>
-        <span class="tag mono">${p.publication_count ?? 0} Indexed Publications</span>
+        <span class="tag mono">${p.publication_count ?? 0} Publications</span>
       </div>
       <h1 style="font-size:2rem;">${esc(p.full_name)}</h1>
       <div style="margin-top:0.35rem;color:var(--text-secondary);font-size:0.95rem;">
         ${esc(p.department_name ? p.department_name + " · " : "")}<strong>${esc(p.institution_name || "University of Dhaka")}</strong>
       </div>
-      ${p.biography ? `<p style="margin-top:1rem;font-size:0.9rem;color:var(--text-secondary);">${esc(p.biography)}</p>` : ""}
+
+      <!-- Core Requested Fields: Google Scholar, ORCID iD, Research Area -->
+      <div class="grid-3" style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border-subtle);">
+        <div>
+          <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:0.3rem;">Google Scholar</div>
+          ${
+            p.google_scholar_url
+              ? `<a href="${esc(p.google_scholar_url)}" target="_blank" rel="noreferrer" style="color:var(--accent-primary);font-weight:600;font-size:0.88rem;">Open Google Scholar Profile ↗</a>`
+              : `<span style="color:var(--text-muted);font-size:0.85rem;">Not listed on DU directory</span>`
+          }
+        </div>
+        <div>
+          <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:0.3rem;">ORCID iD</div>
+          ${
+            p.orcid
+              ? `<a href="https://orcid.org/${esc(p.orcid)}" target="_blank" rel="noreferrer" class="mono" style="color:var(--accent-primary);font-weight:600;font-size:0.88rem;">${esc(p.orcid)} ↗</a>`
+              : `<span style="color:var(--text-muted);font-size:0.85rem;">Not listed on DU directory</span>`
+          }
+        </div>
+        <div>
+          <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:0.3rem;">Research Area</div>
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+            ${p.primary_discipline_name ? `<span class="tag" style="background:var(--accent-soft);color:var(--accent-soft-fg);font-weight:600;">${esc(p.primary_discipline_name)}</span>` : ""}
+            ${(p.research_interests || []).map((a) => `<span class="tag">${esc(a)}</span>`).join("")}
+          </div>
+        </div>
+      </div>
+
+      ${p.biography ? `<p style="margin-top:1rem;padding-top:0.85rem;border-top:1px solid var(--border-subtle);font-size:0.88rem;color:var(--text-secondary);">${esc(p.biography)}</p>` : ""}
+
       <div style="margin-top:1rem;padding-top:0.85rem;border-top:1px solid var(--border-subtle);display:flex;gap:1.25rem;flex-wrap:wrap;font-size:0.8rem;" class="mono">
-        ${p.orcid ? `<a href="https://orcid.org/${esc(p.orcid)}" target="_blank" rel="noreferrer" style="color:var(--accent-primary);">ORCID: ${esc(p.orcid)} ↗</a>` : ""}
+        ${p.institutional_profile_url ? `<a href="${esc(p.institutional_profile_url)}" target="_blank" rel="noreferrer" style="color:var(--accent-primary);">Official DU Webpage ↗</a>` : ""}
         ${p.public_institutional_email ? `<span>Official Email: ${esc(p.public_institutional_email)}</span>` : ""}
       </div>
     </section>
@@ -812,7 +913,6 @@ async function renderProfile(root, slug) {
           <div style="padding:0.6rem 0;border-bottom:1px solid var(--border-subtle);font-size:0.85rem;">
             <strong>${esc(a.designation)}</strong> ${a.is_current ? `<span class="badge badge-verified">Current</span>` : ""}
             <div style="color:var(--text-secondary);">${esc(a.unit_name ? a.unit_name + " · " : "")}${esc(a.institution_name)}</div>
-            <div class="mono" style="font-size:0.75rem;color:var(--text-muted);">${a.start_year || "—"} – ${a.is_current ? "Present" : a.end_year || "—"}</div>
           </div>`
           )
           .join("")}
@@ -822,12 +922,12 @@ async function renderProfile(root, slug) {
         <h2 style="font-size:1.2rem;margin-bottom:0.75rem;">Academic Qualifications</h2>
         ${
           (data.qualifications || []).length === 0
-            ? `<div style="font-size:0.85rem;color:var(--text-muted);">No public degree records listed on ORCID.</div>`
+            ? `<div style="font-size:0.85rem;color:var(--text-muted);">See official University of Dhaka faculty webpage for degree details.</div>`
             : data.qualifications
                 .map(
                   (q) => `
           <div style="padding:0.6rem 0;border-bottom:1px solid var(--border-subtle);font-size:0.85rem;">
-            <strong>${esc(q.degree_title)}</strong> ${q.subject ? `in ${esc(q.subject)}` : ""}
+            <strong>${esc(q.degree_title)}</strong> ${q.subject ? `— ${esc(q.subject)}` : ""}
             <div style="color:var(--text-secondary);">${esc(q.awarding_institution)} ${q.graduation_year ? `(${q.graduation_year})` : ""}</div>
           </div>`
                 )
@@ -836,21 +936,25 @@ async function renderProfile(root, slug) {
       </section>
     </div>
 
-    <section class="card" style="margin-top:1.5rem;">
-      <h2 style="font-size:1.25rem;margin-bottom:0.85rem;">Selected Indexed Publications (${(data.publications || []).length} shown of ${p.publication_count ?? 0})</h2>
-      ${(data.publications || [])
-        .map(
-          (pub) => `
-        <article style="padding:0.75rem 0;border-bottom:1px solid var(--border-subtle);">
-          <div class="mono" style="font-size:0.75rem;color:var(--text-muted);">${pub.publication_year || ""} ${pub.journal_name ? "· " + esc(pub.journal_name) : ""}</div>
-          <div class="serif" style="font-weight:700;font-size:0.98rem;margin-top:0.15rem;">
-            ${pub.landing_page_url ? `<a href="${esc(pub.landing_page_url)}" target="_blank" rel="noreferrer" style="color:inherit;">${esc(pub.title)} ↗</a>` : esc(pub.title)}
-          </div>
-          ${pub.doi ? `<div class="mono" style="font-size:0.72rem;color:var(--text-muted);margin-top:0.2rem;">DOI: ${esc(pub.doi)}</div>` : ""}
-        </article>`
-        )
-        .join("")}
-    </section>
+    ${
+      (data.publications || []).length > 0
+        ? `
+      <section class="card" style="margin-top:1.5rem;">
+        <h2 style="font-size:1.25rem;margin-bottom:0.85rem;">Selected Listed Publications (${(data.publications || []).length} shown of ${p.publication_count ?? 0})</h2>
+        ${data.publications
+          .map(
+            (pub) => `
+          <article style="padding:0.7rem 0;border-bottom:1px solid var(--border-subtle);">
+            <div class="mono" style="font-size:0.75rem;color:var(--text-muted);">${pub.publication_year || ""} ${pub.publication_type ? "· " + esc(pub.publication_type) : ""}</div>
+            <div class="serif" style="font-weight:700;font-size:0.96rem;margin-top:0.12rem;">
+              ${pub.landing_page_url ? `<a href="${esc(pub.landing_page_url)}" target="_blank" rel="noreferrer" style="color:inherit;">${esc(pub.title)} ↗</a>` : esc(pub.title)}
+            </div>
+          </article>`
+          )
+          .join("")}
+      </section>`
+        : ""
+    }
   `;
 }
 
@@ -885,7 +989,7 @@ async function renderInstitutions(root) {
           <div style="font-size:0.83rem;color:var(--text-muted);margin-top:0.25rem;">${esc(i.city || "Dhaka")}, ${esc(i.division || "Dhaka")} Division · ROR: ${esc(i.ror_id || "")}</div>
           <div style="margin-top:0.9rem;padding-top:0.7rem;border-top:1px solid var(--border-subtle);font-size:0.82rem;color:var(--text-secondary);" class="utility-inner mono">
             <span><strong>${i.researcher_count ?? 0}</strong> qualifying faculty</span>
-            <span><strong>${i.unit_count ?? 0}</strong> active departments &amp; institutes →</span>
+            <span><strong>${i.unit_count ?? 0}</strong> active departments →</span>
           </div>
         </article>`
         )
@@ -903,13 +1007,13 @@ async function renderInstitutions(root) {
         </div>
         <div style="margin-top:1rem;padding-top:0.7rem;border-top:1px solid var(--border-subtle);font-size:0.76rem;color:var(--text-muted);" class="utility-inner">
           <span>Active Institutions: ${data.total}</span>
-          <button type="button" style="background:none;border:none;color:var(--accent-primary);font-weight:600;cursor:pointer;" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',min_publications:'10'})">Browse Qualifying DU Faculty →</button>
+          <button type="button" style="background:none;border:none;color:var(--accent-primary);font-weight:600;cursor:pointer;" onclick="navigate('researchers',{q:'',discipline:'',category_slug:'',department:'',has_google_scholar:'',has_orcid:'',min_publications:'10',page:1})">Browse Qualifying DU Faculty →</button>
         </div>
       </div>
     </div>
 
     <section>
-      <h2 style="font-size:1.35rem;margin-bottom:0.85rem;">Indexed University of Dhaka Departments &amp; Institutes (${(depts.items || []).length})</h2>
+      <h2 style="font-size:1.35rem;margin-bottom:0.85rem;">Indexed University of Dhaka Departments (${(depts.items || []).length})</h2>
       <div class="grid-3">
         ${(depts.items || [])
           .map(
@@ -945,17 +1049,7 @@ async function renderInstitutionDetail(root, slug) {
 
     <h2 style="font-size:1.35rem;margin-bottom:0.85rem;">Qualifying Faculty at ${esc(i.short_name || i.official_name)} (${(data.researchers || []).length})</h2>
     <div class="grid-3">
-      ${(data.researchers || [])
-        .map(
-          (r) => `
-        <article class="card card-interactive" onclick="navigate('profile',{slug:'${esc(r.slug)}'})">
-          <strong class="serif" style="font-size:1rem;">${esc(r.full_name)}</strong>
-          <div style="font-size:0.82rem;color:var(--text-secondary);margin-top:0.2rem;">${esc(r.current_designation)}</div>
-          <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;">${esc(r.department_name || "")}</div>
-          <div class="mono" style="font-size:0.74rem;color:var(--accent-primary);margin-top:0.5rem;font-weight:600;">${r.publication_count ?? 0} publications →</div>
-        </article>`
-        )
-        .join("")}
+      ${(data.researchers || []).slice(0, 36).map(renderResearcherCard).join("")}
     </div>
   `;
 }
@@ -1004,7 +1098,7 @@ async function renderFields(root) {
             }
           </div>
           <div style="margin-top:0.85rem;padding-top:0.65rem;border-top:1px solid var(--border-subtle);font-size:0.76rem;" class="utility-inner">
-            <span class="mono" style="color:var(--text-muted);">${p.publication_count ?? 0} indexed publications</span>
+            <span class="mono" style="color:var(--text-muted);">${Number(p.publication_count || 0).toLocaleString()} indexed publications</span>
             <button type="button" style="background:none;border:none;color:var(--accent-primary);font-weight:600;cursor:pointer;font-size:0.78rem;" onclick="filterByField('${esc(p.slug)}')">
               View Faculty in ${esc(p.name)} →
             </button>

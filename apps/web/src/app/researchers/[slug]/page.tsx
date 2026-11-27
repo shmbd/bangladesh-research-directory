@@ -163,11 +163,86 @@ export default async function ResearcherProfilePage({
           </div>
         </div>
 
+        {/* Core Profile Summary: Google Scholar, ORCID iD & Research Area */}
+        <div
+          className="mt-6 pt-5 border-t grid grid-cols-1 md:grid-cols-3 gap-4 text-xs"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div>
+            <div className="font-semibold uppercase tracking-wider mb-1.5" style={{ color: "var(--text-muted)" }}>
+              Google Scholar
+            </div>
+            {p.google_scholar_url ? (
+              <a
+                href={p.google_scholar_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 font-semibold text-sm hover:underline"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                <BookOpen className="h-4 w-4" />
+                Open Google Scholar Profile
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <span className="text-sm" style={{ color: "var(--text-muted)" }}>
+                Not listed on DU directory
+              </span>
+            )}
+          </div>
+
+          <div>
+            <div className="font-semibold uppercase tracking-wider mb-1.5" style={{ color: "var(--text-muted)" }}>
+              ORCID iD
+            </div>
+            {p.orcid ? (
+              <a
+                href={`https://orcid.org/${p.orcid}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 font-mono font-semibold text-sm hover:underline"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                {p.orcid}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <span className="text-sm" style={{ color: "var(--text-muted)" }}>
+                Not listed on DU directory
+              </span>
+            )}
+          </div>
+
+          <div>
+            <div className="font-semibold uppercase tracking-wider mb-1.5" style={{ color: "var(--text-muted)" }}>
+              Research Area
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {p.primary_discipline_name && (
+                <span
+                  className="brd-tag font-semibold"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent-soft-fg)",
+                  }}
+                >
+                  {p.primary_discipline_name}
+                </span>
+              )}
+              {(p.research_interests || []).slice(0, 4).map((area: string) => (
+                <span key={area} className="brd-tag">
+                  {area}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
         {/*Biography*/}
         {p.biography && (
-          <div className="mt-6 pt-5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="mt-5 pt-5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
             <h2 className="text-sm font-semibold uppercase tracking-wider mb-2" style={{ color: "var(--text-muted)" }}>
-              Professional Biography
+              Research Profile &amp; Summary
             </h2>
             <p className="text-sm leading-relaxed max-w-4xl" style={{ color: "var(--text-secondary)" }}>
               {p.biography}

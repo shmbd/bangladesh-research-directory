@@ -97,6 +97,7 @@ def list_researchers(
     city: str | None = None,
     verification_status: str | None = None,
     has_orcid: bool | None = None,
+    has_google_scholar: bool | None = None,
     min_publications: int = Query(MIN_PUBLICATION_COUNT, ge=MIN_PUBLICATION_COUNT),
     publication_year: int | None = None,
     sort_by: str = Query("publications", pattern="^(relevance|name|publications|verified_recent)$"),
@@ -117,12 +118,13 @@ def list_researchers(
             "OR r.orcid = %s "
             "OR u.name ILIKE %s "
             "OR i.official_name ILIKE %s "
+            "OR array_to_string(r.research_interests, ' ') ILIKE %s "
             "OR EXISTS (SELECT 1 FROM researcher_disciplines rd JOIN disciplines d ON d.id = rd.discipline_id WHERE rd.researcher_id = r.id AND (d.name ILIKE %s OR EXISTS (SELECT 1 FROM unnest(d.keywords) kw WHERE %s ILIKE '%%' || kw || '%%')))"
             "OR EXISTS (SELECT 1 FROM researcher_publications rp JOIN publications p ON p.id = rp.publication_id WHERE rp.researcher_id = r.id AND rp.is_approved = TRUE AND p.search_vector @@ websearch_to_tsquery('english', %s))"
             ")"
         )
         like_q = f"%{raw_q}%"
-        params.extend([ts_q, like_q, normalize_orcid(raw_q) or raw_q, like_q, like_q, like_q, raw_q, ts_q])
+        params.extend([ts_q, like_q, normalize_orcid(raw_q) or raw_q, like_q, like_q, like_q, like_q, raw_q, ts_q])
         rank_expr = "ts_rank_cd(r.search_vector, websearch_to_tsquery('english', %s))"
 
     if institution_id:
@@ -202,6 +204,11 @@ def list_researchers(
     elif has_orcid is False:
         where.append("r.orcid IS NULL")
 
+    if has_google_scholar is True:
+        where.append("r.google_scholar_url IS NOT NULL")
+    elif has_google_scholar is False:
+        where.append("r.google_scholar_url IS NULL")
+
     if publication_year:
         where.append(
             """
@@ -257,7 +264,7 @@ def list_researchers(
                     d.name AS primary_discipline_name,
                     d.slug AS primary_discipline_slug,
                     r.research_interests, r.expertise_areas, r.keywords,
-                    r.orcid, r.openalex_author_id,
+                    r.orcid, r.google_scholar_url, r.institutional_profile_url, r.openalex_author_id,
                     COALESCE(r.city, i.city) AS city,
                     COALESCE(r.division, i.division) AS division,
                     r.publication_count, r.citation_count, r.h_index, r.latest_publication_year,
@@ -842,6 +849,8 @@ def get_national_statistics() -> dict[str, Any]:
                     COUNT(*) AS published_researchers,
                     COUNT(*) FILTER (WHERE r.verification_status = 'verified') AS verified_researchers,
                     COUNT(*) FILTER (WHERE r.verification_status = 'partially_verified') AS partially_verified_researchers,
+                    COUNT(*) FILTER (WHERE r.google_scholar_url IS NOT NULL) AS with_google_scholar,
+                    COUNT(*) FILTER (WHERE r.orcid IS NOT NULL) AS with_orcid,
                     COALESCE(SUM(r.publication_count), 0) AS total_faculty_publications,
                     COALESCE(ROUND(AVG(r.publication_count)::numeric, 1), 0) AS avg_publications_per_faculty,
                     COALESCE(MAX(r.publication_count), 0) AS max_publications_per_faculty,
@@ -989,7 +998,7 @@ def get_national_statistics() -> dict[str, Any]:
             )
             by_institution = cur.fetchall()
 
-            # Featured High-Impact Qualifying Faculty (for Homepage)
+            # Featured High-Impact Qualifying Faculty (prioritizing profiles with Google Scholar + ORCID)
             cur.execute(
                 f"""
                 SELECT r.id, r.slug, r.full_name, r.current_designation,
@@ -997,13 +1006,14 @@ def get_national_statistics() -> dict[str, Any]:
                        i.slug AS institution_slug,
                        u.name AS department_name,
                        d.name AS primary_discipline_name,
-                       r.verification_status, r.last_verified_at, r.orcid, r.publication_count
+                       r.research_interests, r.orcid, r.google_scholar_url, r.institutional_profile_url,
+                       r.verification_status, r.last_verified_at, r.publication_count
                 FROM researchers r
                 LEFT JOIN institutions i ON i.id = r.current_institution_id
                 LEFT JOIN organization_units u ON u.id = r.current_unit_id
                 LEFT JOIN disciplines d ON d.id = r.primary_discipline_id
                 WHERE {ELIGIBLE_FACULTY_SQL}
-                ORDER BY r.publication_count DESC, r.full_name ASC
+                ORDER BY (r.google_scholar_url IS NOT NULL AND r.orcid IS NOT NULL) DESC, r.publication_count DESC, r.full_name ASC
                 LIMIT 6;
                 """
             )
@@ -1019,6 +1029,8 @@ def get_national_statistics() -> dict[str, Any]:
             "published_researchers": res_counts["published_researchers"],
             "verified_researchers": res_counts["verified_researchers"],
             "partially_verified_researchers": res_counts["partially_verified_researchers"],
+            "with_google_scholar": int(res_counts["with_google_scholar"]),
+            "with_orcid": int(res_counts["with_orcid"]),
             "institutions_registered": inst_total,
             "publications_indexed": int(res_counts["total_faculty_publications"]),
             "avg_publications_per_faculty": float(res_counts["avg_publications_per_faculty"]),
