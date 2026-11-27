@@ -3,28 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import {
-  BookOpen,
-  Building2,
-  Menu,
-  Moon,
-  ShieldCheck,
-  Sun,
-  UserPlus,
-  X,
-} from "lucide-react";
+import { Menu, Moon, ShieldCheck, Sun, X } from "lucide-react";
 
 const PRIMARY_NAV = [
-  { href: "/", label: "Home" },
-  { href: "/researchers", label: "Researchers" },
-  { href: "/institutions", label: "Institutions" },
-  { href: "/departments", label: "Departments" },
-  { href: "/research-fields", label: "Research Fields" },
-  { href: "/publications", label: "Publications" },
-  { href: "/research-groups", label: "Research Groups" },
-  { href: "/collaborations", label: "Collaborations" },
-  { href: "/analytics", label: "Research Analytics" },
-  { href: "/about", label: "About" },
+  { href: "/", label: "Home", id: "nav-tab-home" },
+  { href: "/researchers", label: "Researchers / Academicians", id: "nav-tab-researchers" },
+  { href: "/institutions", label: "Institutions", id: "nav-tab-institutions" },
+  { href: "/research-fields", label: "Research Fields", id: "nav-tab-research-fields" },
 ];
 
 export function Navbar() {
@@ -56,7 +41,7 @@ export function Navbar() {
         borderColor: "var(--border-subtle)",
       }}
     >
-      {/* Top Institutional Utility Bar */}
+      {/* Institutional Scope Strip */}
       <div
         className="border-b text-xs"
         style={{
@@ -67,46 +52,21 @@ export function Navbar() {
       >
         <div className="brd-container flex flex-wrap items-center justify-between gap-2 py-1.5">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-3.5 w-3.5" style={{ color: "var(--accent-primary)" }} />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--accent-primary)" }} />
             <span>
-              National Research Intelligence Infrastructure — Evidence-Based Scholarly Registry
+              Initial Cohort: <strong>University of Dhaka (DU)</strong> · Inclusion Criteria: <strong>Assistant Professor+</strong> &amp; <strong>10+ Publications</strong>
             </span>
           </div>
-          <div className="flex items-center gap-4">
-            <Link
-              href="/claim"
-              id="nav-claim-profile"
-              className="inline-flex items-center gap-1 font-medium hover:underline"
-              style={{ color: "var(--accent-primary)" }}
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              Claim / Submit Profile
-            </Link>
-            <a
-              href="/api/docs"
-              target="_blank"
-              rel="noreferrer"
-              id="nav-api-docs"
-              className="hidden sm:inline-flex items-center gap-1 hover:underline"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              Public API v1
-            </a>
-            <Link
-              href="/admin"
-              id="nav-admin-console"
-              className="font-medium hover:underline"
-            >
-              Admin Console
-            </Link>
-          </div>
+          <span className="hidden md:inline font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+            ORCID v3.0 &amp; ROR v2 Verified Registry
+          </span>
         </div>
       </div>
 
-      {/* Main Brand + Primary Navigation */}
+      {/* Main Brand + Streamlined 4-Tab Primary Navigation */}
       <div className="brd-container">
         <div className="flex items-center justify-between gap-4 py-3">
-          <Link href="/" id="nav-brand-home" className="flex items-center gap-3 group">
+          <Link href="/" id="nav-brand-home" className="flex items-center gap-3 group shrink-0">
             <div
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg font-serif text-lg font-bold"
               style={{
@@ -125,10 +85,37 @@ export function Navbar() {
                 className="text-xs leading-tight"
                 style={{ color: "var(--text-muted)" }}
               >
-                Scientists, Researchers &amp; Academicians Database
+                Academicians, Institutions &amp; Research Fields
               </div>
             </div>
           </Link>
+
+          {/* Desktop 4-Tab Primary Navigation */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-1.5"
+          >
+            {PRIMARY_NAV.map((item) => {
+              const active =
+                item.href === "/"
+                  ? pathname === "/"
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
+              return (
+                <Link
+                  key={item.href}
+                  id={item.id}
+                  href={item.href}
+                  className="px-3.5 py-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors"
+                  style={{
+                    backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                    color: active ? "var(--accent-soft-fg)" : "var(--text-secondary)",
+                  }}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
 
           <div className="flex items-center gap-2">
             <button
@@ -149,45 +136,18 @@ export function Navbar() {
               id="btn-mobile-menu"
               onClick={() => setMobileOpen((v) => !v)}
               aria-label="Toggle navigation menu"
-              className="brd-btn-secondary xl:hidden !px-2.5 !py-2"
+              className="brd-btn-secondary lg:hidden !px-2.5 !py-2"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Desktop 10-Item Primary Navigation Bar */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden xl:flex items-center gap-1 border-t py-1.5 overflow-x-auto"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          {PRIMARY_NAV.map((item) => {
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                  color: active ? "var(--accent-soft-fg)" : "var(--text-secondary)",
-                }}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Mobile / Tablet Navigation Drawer */}
+        {/* Mobile / Tablet 4-Tab Navigation Drawer */}
         {mobileOpen && (
           <nav
             aria-label="Mobile navigation"
-            className="xl:hidden border-t py-3 grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+            className="lg:hidden border-t py-3 grid grid-cols-1 sm:grid-cols-2 gap-1.5"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             {PRIMARY_NAV.map((item) => {
@@ -200,7 +160,7 @@ export function Navbar() {
                   key={item.href}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
-                  className="px-3 py-2 rounded-md text-sm font-medium"
+                  className="px-3.5 py-2.5 rounded-md text-sm font-medium"
                   style={{
                     backgroundColor: active ? "var(--accent-soft)" : "var(--bg-subtle)",
                     color: active ? "var(--accent-soft-fg)" : "var(--text-primary)",
@@ -210,18 +170,6 @@ export function Navbar() {
                 </Link>
               );
             })}
-            <Link
-              href="/claim"
-              onClick={() => setMobileOpen(false)}
-              className="px-3 py-2 rounded-md text-sm font-semibold inline-flex items-center gap-1.5"
-              style={{
-                backgroundColor: "var(--accent-primary)",
-                color: "var(--accent-primary-fg)",
-              }}
-            >
-              <Building2 className="h-4 w-4" />
-              Claim Profile
-            </Link>
           </nav>
         )}
       </div>

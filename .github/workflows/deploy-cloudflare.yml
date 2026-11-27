@@ -18,7 +18,7 @@ jobs:
         run: |
           if [ -z "$CF_TOKEN" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::CLOUDFLARE_API_TOKEN secret not set yet. Connect this GitHub repo directly in Cloudflare Dashboard (Workers & Pages -> Create -> Import Git Repository) OR add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Actions Secrets."
+            echo "::notice::CLOUDFLARE_API_TOKEN secret not set. Either connect this repo directly in Cloudflare Dashboard (Workers & Pages -> Workers -> Import Git Repository) OR add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to GitHub Secrets."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -32,6 +32,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+
+      - name: Install Wrangler 4
+        if: steps.check.outputs.skip != 'true'
+        run: npm ci
 
       - name: Deploy Worker & Static Website via Wrangler
         if: steps.check.outputs.skip != 'true'

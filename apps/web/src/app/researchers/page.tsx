@@ -1,19 +1,15 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Filter, RotateCcw, Search } from "lucide-react";
-import {
-  apiFetch,
-  BANGLADESH_DIVISIONS,
-  INSTITUTION_CATEGORY_LABELS,
-} from "@/lib/api";
+import { Filter, RotateCcw, Search, ShieldCheck } from "lucide-react";
+import { apiFetch } from "@/lib/api";
 import { ResearcherCard, ResearcherListItem } from "@/components/ResearcherCard";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Researchers Directory",
+  title: "Researchers / Academicians",
   description:
-    "Search and filter verified scientists, university faculty, scientific officers, and researchers across Bangladesh by institution, discipline, designation, and ORCID.",
+    "Browse and filter University of Dhaka faculty (Assistant Professor, Associate Professor, and Professor) with 10 or more scholarly publications.",
 };
 
 interface SearchParamsProps {
@@ -30,14 +26,10 @@ export default async function ResearchersDirectoryPage({
   for (const key of [
     "q",
     "institution_id",
-    "institution_category",
     "department",
     "category_slug",
     "discipline",
-    "division",
-    "verification_status",
-    "has_orcid",
-    "publication_year",
+    "min_publications",
     "sort_by",
   ]) {
     if (sp[key]) queryParams.set(key, sp[key]!);
@@ -45,7 +37,7 @@ export default async function ResearchersDirectoryPage({
   queryParams.set("page", String(page));
   queryParams.set("page_size", "18");
 
-  const [results, categoriesRes, disciplinesRes, institutionsRes] =
+  const [results, categoriesRes, disciplinesRes, departmentsRes] =
     await Promise.all([
       apiFetch<{
         page: number;
@@ -60,10 +52,14 @@ export default async function ResearchersDirectoryPage({
       })),
       apiFetch<{ items: any[] }>("/categories").catch(() => ({ items: [] })),
       apiFetch<{ flat: any[] }>("/disciplines").catch(() => ({ flat: [] })),
-      apiFetch<{ items: any[] }>("/institutions?page_size=100").catch(() => ({
+      apiFetch<{ items: any[] }>("/departments?page_size=80").catch(() => ({
         items: [],
       })),
     ]);
+
+  const activeDisciplines = (disciplinesRes.flat || []).filter(
+    (d: any) => Number(d.total_researchers_with_sub ?? d.researcher_count ?? 0) > 0
+  );
 
   const buildPageHref = (targetPage: number) => {
     const p = new URLSearchParams(queryParams.toString());
@@ -74,14 +70,18 @@ export default async function ResearchersDirectoryPage({
   return (
     <div className="brd-container py-8 md:py-10">
       <div className="mb-6">
-        <h1 className="text-3xl font-bold">Researcher Directory</h1>
+        <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--accent-primary)" }}>
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Strict Inclusion Filter Active: University of Dhaka · Rank &ge; Assistant Professor · &ge;10 Publications
+        </div>
+        <h1 className="text-3xl font-bold">Researchers / Academicians</h1>
         <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
-          Search across published researchers, professors, scientific officers, postdoctoral fellows, and doctoral investigators in Bangladesh.
+          Verified University of Dhaka faculty members (Assistant Professors, Associate Professors, and Professors) with at least 10 indexed publications.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-7">
-        {/* Multi-Faceted Filter Sidebar */}
+        {/* Faceted Filter Sidebar */}
         <aside className="lg:col-span-1">
           <form
             action="/researchers"
@@ -91,7 +91,7 @@ export default async function ResearchersDirectoryPage({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <Filter className="h-4 w-4" />
-                Advanced Filters
+                Filter Academicians
               </span>
               <Link
                 href="/researchers"
@@ -105,7 +105,7 @@ export default async function ResearchersDirectoryPage({
 
             <div>
               <label htmlFor="filter-q" className="block text-xs font-semibold mb-1">
-                Keyword, Name, or ORCID
+                Name, Topic, or ORCID
               </label>
               <div className="relative">
                 <Search
@@ -116,7 +116,7 @@ export default async function ResearchersDirectoryPage({
                   id="filter-q"
                   name="q"
                   defaultValue={sp.q || ""}
-                  placeholder="e.g. probiotics, 0000-0002..."
+                  placeholder="e.g. chemistry, 0000-0002..."
                   className="brd-input !pl-8"
                 />
               </div>
@@ -124,7 +124,7 @@ export default async function ResearchersDirectoryPage({
 
             <div>
               <label htmlFor="filter-discipline" className="block text-xs font-semibold mb-1">
-                Research Discipline
+                Research Field
               </label>
               <select
                 id="filter-discipline"
@@ -132,69 +132,18 @@ export default async function ResearchersDirectoryPage({
                 defaultValue={sp.discipline || ""}
                 className="brd-select"
               >
-                <option value="">All Scientific Disciplines</option>
-                {(disciplinesRes.flat || []).map((d: any) => (
+                <option value="">All Active Research Fields</option>
+                {activeDisciplines.map((d: any) => (
                   <option key={d.id} value={d.slug}>
-                    {d.level > 1 ? `↳ ${d.name}` : d.name}
+                    {d.level > 1 ? `↳ ${d.name}` : d.name} ({d.total_researchers_with_sub ?? d.researcher_count})
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label htmlFor="filter-inst" className="block text-xs font-semibold mb-1">
-                Institution
-              </label>
-              <select
-                id="filter-inst"
-                name="institution_id"
-                defaultValue={sp.institution_id || ""}
-                className="brd-select"
-              >
-                <option value="">All Registered Institutions</option>
-                {(institutionsRes.items || []).map((inst: any) => (
-                  <option key={inst.id} value={inst.id}>
-                    {inst.short_name ? `${inst.short_name} — ${inst.official_name}` : inst.official_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="filter-inst-cat" className="block text-xs font-semibold mb-1">
-                Institution Category
-              </label>
-              <select
-                id="filter-inst-cat"
-                name="institution_category"
-                defaultValue={sp.institution_category || ""}
-                className="brd-select"
-              >
-                <option value="">All 9 Categories</option>
-                {Object.entries(INSTITUTION_CATEGORY_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="filter-dept" className="block text-xs font-semibold mb-1">
-                Department / Division
-              </label>
-              <input
-                id="filter-dept"
-                name="department"
-                defaultValue={sp.department || ""}
-                placeholder="e.g. Microbiology, CSE"
-                className="brd-input"
-              />
             </div>
 
             <div>
               <label htmlFor="filter-cat" className="block text-xs font-semibold mb-1">
-                Designation Category
+                Academic Rank (Asst. Prof+)
               </label>
               <select
                 id="filter-cat"
@@ -202,80 +151,48 @@ export default async function ResearchersDirectoryPage({
                 defaultValue={sp.category_slug || ""}
                 className="brd-select"
               >
-                <option value="">All 22 Researcher Ranks</option>
+                <option value="">All Qualifying Ranks</option>
                 {(categoriesRes.items || []).map((c: any) => (
                   <option key={c.slug} value={c.slug}>
-                    {c.name}
+                    {c.slug === "professor-emeritus" ? "Professor" : c.name} ({c.researcher_count ?? 0})
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label htmlFor="filter-div" className="block text-xs font-semibold mb-1">
-                  Division
-                </label>
-                <select
-                  id="filter-div"
-                  name="division"
-                  defaultValue={sp.division || ""}
-                  className="brd-select"
-                >
-                  <option value="">All</option>
-                  {BANGLADESH_DIVISIONS.map((div) => (
-                    <option key={div} value={div}>
-                      {div}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="filter-year" className="block text-xs font-semibold mb-1">
-                  Pub. Year
-                </label>
-                <input
-                  id="filter-year"
-                  name="publication_year"
-                  type="number"
-                  min={1971}
-                  max={2030}
-                  defaultValue={sp.publication_year || ""}
-                  placeholder="2025"
-                  className="brd-input"
-                />
-              </div>
-            </div>
-
             <div>
-              <label htmlFor="filter-verif" className="block text-xs font-semibold mb-1">
-                Verification Status
+              <label htmlFor="filter-dept" className="block text-xs font-semibold mb-1">
+                DU Department / Institute
               </label>
               <select
-                id="filter-verif"
-                name="verification_status"
-                defaultValue={sp.verification_status || ""}
+                id="filter-dept"
+                name="department"
+                defaultValue={sp.department || ""}
                 className="brd-select"
               >
-                <option value="">All Published Statuses</option>
-                <option value="verified">Verified (Official Directory)</option>
-                <option value="partially_verified">Partially Verified (ORCID/Registry)</option>
-                <option value="unverified">Unverified</option>
+                <option value="">All DU Departments ({departmentsRes.items?.length || 0})</option>
+                {(departmentsRes.items || []).map((u: any) => (
+                  <option key={u.id} value={u.name}>
+                    {u.name} ({u.researcher_count ?? 0})
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label htmlFor="filter-orcid" className="block text-xs font-semibold mb-1">
-                Persistent Identifier
+              <label htmlFor="filter-min-pubs" className="block text-xs font-semibold mb-1">
+                Minimum Publications
               </label>
               <select
-                id="filter-orcid"
-                name="has_orcid"
-                defaultValue={sp.has_orcid || ""}
+                id="filter-min-pubs"
+                name="min_publications"
+                defaultValue={sp.min_publications || "10"}
                 className="brd-select"
               >
-                <option value="">Any Identifier</option>
-                <option value="true">Has Verified ORCID iD</option>
+                <option value="10">At least 10 publications (Default)</option>
+                <option value="20">At least 20 publications</option>
+                <option value="35">At least 35 publications</option>
+                <option value="50">50+ publications</option>
               </select>
             </div>
 
@@ -286,13 +203,12 @@ export default async function ResearchersDirectoryPage({
               <select
                 id="filter-sort"
                 name="sort_by"
-                defaultValue={sp.sort_by || "relevance"}
+                defaultValue={sp.sort_by || "publications"}
                 className="brd-select"
               >
-                <option value="relevance">Verification &amp; Relevance</option>
-                <option value="publications">Indexed Publications</option>
-                <option value="verified_recent">Recently Verified</option>
+                <option value="publications">Most Publications First</option>
                 <option value="name">Alphabetical (A–Z)</option>
+                <option value="relevance">Search Relevance</option>
               </select>
             </div>
 
@@ -311,32 +227,27 @@ export default async function ResearchersDirectoryPage({
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="tabular-nums font-medium">
               Showing <strong>{results.items.length}</strong> of{" "}
-              <strong>{results.total}</strong> published researcher profiles
+              <strong>{results.total}</strong> qualifying University of Dhaka faculty
             </span>
-            <Link
-              href="/claim"
-              className="text-xs font-semibold hover:underline"
-              style={{ color: "var(--accent-primary)" }}
-            >
-              Missing your profile? Submit or claim here →
-            </Link>
+            <span className="text-xs font-mono" style={{ color: "var(--text-muted)" }}>
+              Lecturers &amp; &lt;10-publication profiles excluded
+            </span>
           </div>
 
           {results.items.length === 0 ? (
             <div className="brd-card p-10 text-center">
               <h2 className="font-serif text-xl font-bold">
-                No Matching Published Profiles Found
+                No Matching Qualifying Faculty Found
               </h2>
               <p
                 className="mt-2 text-sm max-w-md mx-auto"
                 style={{ color: "var(--text-secondary)" }}
               >
-                Try broadening your filter criteria, removing publication year constraints,
-                or searching by parent discipline.
+                Try resetting one of your active filters or selecting a broader Research Field.
               </p>
               <div className="mt-5">
                 <Link href="/researchers" className="brd-btn-secondary">
-                  Clear All Filters
+                  Reset All Filters
                 </Link>
               </div>
             </div>

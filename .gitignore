@@ -14,8 +14,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Node / Next.js
+# Node / Next.js / Cloudflare build output
 node_modules/
+dist/
+.wrangler/
 apps/web/.next/
 apps/web/out/
 apps/web/build/

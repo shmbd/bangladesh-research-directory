@@ -2,23 +2,23 @@
 Comprehensive End-to-End Test Suite for Bangladesh Research Directory (BRD).
 
 Validates:
-1. Bangladeshi name normalization, 22-category role classification, non-researcher exclusion, and PII redaction.
+1. Bangladeshi name normalization, role classification, non-researcher exclusion, and PII redaction.
 2. 3-outcome identity resolution (ensuring similar/identical names NEVER auto-merge without verified IDs).
 3. HTML directory extraction and CSV / XLSX / JSON bulk parsing.
-4. Full API & PostgreSQL Milestone Workflow:
-   - Public endpoints, ROR-seeded 9 institutional categories, taxonomy, and statistics separation
-   - Admin authentication & TOTP MFA verification
-   - Institution creation, CSV import staging isolation (unapproved records hidden from public search)
-   - Candidate approval, historical employment preservation on institution change
-   - Reversible duplicate profile merge and unmerge restoration
-   - Evidence-based verification recording, profile claims, and public corrections
+4. Strict Initial-Launch Inclusion Criteria & Full Milestone Workflow:
+   - University of Dhaka initial scope on an extensible institutional schema
+   - Strict exclusion of Lecturers and faculty with < 10 publications across `/researchers`,
+     `/institutions`, `/disciplines`, `/categories`, and `/statistics`
+   - Inclusion of Assistant Professor, Associate Professor, and Professor profiles with >= 10 publications
+   - Home page analytical graph aggregations (`by_discipline`, `by_primary_discipline`, `by_designation`,
+     `by_department`, `by_publication_bracket`)
+   - Historical employment preservation on institution change & reversible duplicate merge/unmerge
    (Cleans up all temporary test entities in `finally` so zero synthetic data remains in `brd_db`.)
 """
 from __future__ import annotations
 
 import io
 from openpyxl import Workbook
-import pyotp
 from fastapi.testclient import TestClient
 
 from apps.api.config import get_settings
@@ -42,9 +42,9 @@ def test_normalization_and_pii_governance() -> None:
         "Mohammad Kamal Husain"
     )
 
-    is_res, cat = classify_designation("Principal Scientific Officer")
+    is_res, cat = classify_designation("Associate Professor")
     assert is_res is True
-    assert cat == "principal-scientific-officer"
+    assert cat == "associate-professor"
 
     is_clerk, clerk_cat = classify_designation("Office Assistant cum Computer Operator")
     assert is_clerk is False
@@ -82,19 +82,16 @@ def test_identity_resolution_never_auto_merges_on_name_alone() -> None:
         }
     ]
 
-    # Same name, NO identifier -> MUST be `possible_duplicate`, NEVER `auto_match`
     name_only = evaluate_candidate_match({"full_name": "Mohammad Tariqul Islam"}, existing)
     assert name_only["outcome"] == "possible_duplicate"
     assert name_only["outcome"] != "auto_match"
 
-    # Exact ORCID -> `auto_match`
     orcid_exact = evaluate_candidate_match(
         {"full_name": "M. T. Islam", "orcid": "0000-0002-1111-2222"}, existing
     )
     assert orcid_exact["outcome"] == "auto_match"
     assert orcid_exact["score"] == 1.0
 
-    # Conflicting verified ORCID -> distinct person (`new_candidate`)
     different_orcid = evaluate_candidate_match(
         {"full_name": "Md. Tariqul Islam", "orcid": "0000-0009-9999-8888"}, existing
     )
@@ -109,52 +106,61 @@ def test_html_and_xlsx_parsers() -> None:
         <tr>
           <td><a href="/faculty/1">Dr. Farhana Yasmin</a></td>
           <td>Associate Professor</td>
-          <td>farhana@bau.edu.bd</td>
+          <td>farhana@du.ac.bd</td>
         </tr>
       </table>
     </body></html>
     """
-    extracted = parse_html_directory(sample_html, base_url="https://bau.edu.bd/dept")
+    extracted = parse_html_directory(sample_html, base_url="https://du.ac.bd/dept")
     assert len(extracted) == 1
     assert extracted[0]["designation"] == "Associate Professor"
-    assert extracted[0]["email"] == "farhana@bau.edu.bd"
+    assert extracted[0]["email"] == "farhana@du.ac.bd"
 
     wb = Workbook()
     ws = wb.active
     ws.append(["Full Name", "Designation", "Email", "Research Interests"])
-    ws.append(["Dr. S. K. Roy", "Senior Scientific Officer", "roy@bcsir.gov.bd", "Catalysis; Nanomaterials"])
+    ws.append(["Dr. S. K. Roy", "Assistant Professor", "roy@du.ac.bd", "Catalysis; Nanomaterials"])
     buf = io.BytesIO()
     wb.save(buf)
 
     rows = parse_bulk_file_bytes("staff.xlsx", buf.getvalue())
     assert len(rows) == 1
-    assert rows[0]["email"] == "roy@bcsir.gov.bd"
+    assert rows[0]["email"] == "roy@du.ac.bd"
     assert "Catalysis" in rows[0]["research_interests"]
 
 
-def test_full_end_to_end_milestone_workflow() -> None:
+def test_full_end_to_end_milestone_and_strict_inclusion_criteria() -> None:
     settings = get_settings()
     created_inst_ids: list[str] = []
     created_res_ids: list[str] = []
     created_job_ids: list[str] = []
+    created_pub_ids: list[str] = []
 
     with TestClient(app) as client:
         try:
-            # 1. Public health, registry categories & statistics separation
+            # 1. Public health, Home analytical statistics, Research Fields & qualifying ranks
             health = client.get("/api/v1/health")
             assert health.status_code == 200
             assert health.json()["database_connected"] is True
 
             stats = client.get("/api/v1/statistics").json()
             assert "database_counts" in stats
-            assert "national_reference_context" in stats
-            assert stats["database_counts"]["institutions_registered"] >= 250
+            assert "by_discipline" in stats
+            assert "by_primary_discipline" in stats
+            assert "by_designation" in stats
+            assert "by_department" in stats
+            assert "by_publication_bracket" in stats
+            assert stats["database_counts"]["institutions_registered"] >= 1
 
             disc = client.get("/api/v1/disciplines").json()
             assert disc["total_disciplines"] >= 28
 
             cats = client.get("/api/v1/categories").json()
-            assert len(cats["items"]) == 22
+            assert [c["slug"] for c in cats["items"]] == [
+                "professor-emeritus",
+                "associate-professor",
+                "assistant-professor",
+            ]
 
             # 2. Admin login
             login_resp = client.post(
@@ -168,14 +174,14 @@ def test_full_end_to_end_milestone_workflow() -> None:
             token = login_resp.json()["access_token"]
             headers = {"Authorization": f"Bearer {token}"}
 
-            # 3. Admin creates test institution & second institution for career transition
+            # 3. Admin creates extensible test universities
             inst1_resp = client.post(
                 "/api/v1/admin/institutions",
                 headers=headers,
                 json={
-                    "official_name": "BRD Automated Test Institute Alpha",
-                    "short_name": "BATIA",
-                    "category": "government_research_institute",
+                    "official_name": "BRD Automated Test University Alpha",
+                    "short_name": "BATUA",
+                    "category": "public_university",
                     "city": "Dhaka",
                     "division": "Dhaka",
                 },
@@ -191,19 +197,20 @@ def test_full_end_to_end_milestone_workflow() -> None:
                     "official_name": "BRD Automated Test University Beta",
                     "short_name": "BATUB",
                     "category": "public_university",
-                    "city": "Rajshahi",
-                    "division": "Rajshahi",
+                    "city": "Dhaka",
+                    "division": "Dhaka",
                 },
             )
             assert inst2_resp.status_code == 201
             inst2_id = inst2_resp.json()["institution"]["id"]
             created_inst_ids.append(inst2_id)
 
-            # 4. Bulk CSV Import (2 researchers + 1 non-research clerk)
+            # 4. Bulk CSV Import: Associate Professor, Assistant Professor, Lecturer, and Office Clerk
             csv_payload = (
                 "full_name,designation,department,email,research_interests\n"
-                "Dr. Test Alpha Investigator,Principal Scientific Officer,Microbiology Division,alpha.inv@batia.gov.bd,probiotics; antimicrobial resistance\n"
-                "Dr. Test Beta Duplicate,Senior Scientific Officer,Microbiology Division,beta.dup@batia.gov.bd,probiotics\n"
+                "Dr. Test Alpha Investigator,Associate Professor,Department of Microbiology,alpha.inv@batua.ac.bd,probiotics; antimicrobial resistance\n"
+                "Dr. Test Beta Duplicate,Assistant Professor,Department of Microbiology,beta.dup@batua.ac.bd,probiotics\n"
+                "Ms. Test Junior Lecturer,Lecturer,Department of Microbiology,lecturer@batua.ac.bd,microbiology\n"
                 "Mr. Office Clerk,Office Assistant,Accounts Section,clerk@gmail.com,\n"
             ).encode("utf-8")
 
@@ -216,15 +223,14 @@ def test_full_end_to_end_milestone_workflow() -> None:
             assert imp_resp.status_code == 200
             imp_data = imp_resp.json()
             created_job_ids.append(imp_data["job_id"])
-            assert imp_data["candidates_created"] == 2
+            assert imp_data["candidates_created"] == 3
             assert imp_data["skipped_non_researcher_count"] == 1
             cand_ids = imp_data["candidate_ids"]
 
-            # 5. Verify staged candidates are NOT prematurely exposed in public search!
-            pub_before = client.get("/api/v1/researchers?q=Test+Alpha+Investigator").json()
-            assert pub_before["total"] == 0
+            # 5. Staged candidates are NOT exposed before approval
+            assert client.get("/api/v1/researchers?q=Test+Alpha+Investigator").json()["total"] == 0
 
-            # 6. Approve both candidates
+            # 6. Approve all 3 academic candidates
             for cid in cand_ids:
                 app_resp = client.post(
                     f"/api/v1/admin/candidates/{cid}/approve",
@@ -238,14 +244,70 @@ def test_full_end_to_end_milestone_workflow() -> None:
                 assert app_resp.status_code == 200
                 created_res_ids.append(app_resp.json()["researcher_id"])
 
-            res_a_id, res_b_id = created_res_ids[0], created_res_ids[1]
+            res_a_id, res_b_id, res_lecturer_id = created_res_ids[0], created_res_ids[1], created_res_ids[2]
 
-            # 7. Public search now finds the approved researcher!
+            # 7. Verify strict < 10 publications & Lecturer exclusion:
+            #    Right after approval, publication_count == 0 (< 10), so NONE of the 3 appear publicly!
+            assert client.get("/api/v1/researchers?q=Test+Alpha+Investigator").json()["total"] == 0
+            assert client.get("/api/v1/researchers?q=Test+Junior+Lecturer").json()["total"] == 0
+
+            # Create 12 temporary test publications
+            with db_session("super_admin") as conn:
+                with conn.cursor() as cur:
+                    for idx in range(12):
+                        cur.execute(
+                            """
+                            INSERT INTO publications (title, normalized_title, publication_year, source_provider, visibility)
+                            VALUES (%s, %s, 2025, 'pytest', 'published')
+                            RETURNING id;
+                            """,
+                            (f"Pytest Temporary Article {idx}", f"pytest temporary article {idx}"),
+                        )
+                        created_pub_ids.append(str(cur.fetchone()["id"]))
+
+                    # Link all 12 publications to Lecturer, and only 5 (< 10) to Associate Professor
+                    for pid in created_pub_ids:
+                        cur.execute(
+                            "INSERT INTO researcher_publications (researcher_id, publication_id, match_confidence, match_method, is_approved) VALUES (%s, %s, 1.0, 'pytest', TRUE);",
+                            (res_lecturer_id, pid),
+                        )
+                    for pid in created_pub_ids[:5]:
+                        cur.execute(
+                            "INSERT INTO researcher_publications (researcher_id, publication_id, match_confidence, match_method, is_approved) VALUES (%s, %s, 1.0, 'pytest', TRUE);",
+                            (res_a_id, pid),
+                        )
+                    cur.execute("UPDATE researchers SET publication_count = 12 WHERE id = %s;", (res_lecturer_id,))
+                    cur.execute("UPDATE researchers SET publication_count = 5 WHERE id = %s;", (res_a_id,))
+                conn.commit()
+
+            # Lecturer with 12 publications is STILL strictly excluded!
+            assert client.get("/api/v1/researchers?q=Test+Junior+Lecturer").json()["total"] == 0
+            # Associate Professor with 5 publications (< 10) is STILL strictly excluded!
+            assert client.get("/api/v1/researchers?q=Test+Alpha+Investigator").json()["total"] == 0
+
+            # Now link remaining publications so both Associate & Assistant Professors have >= 10 (11 and 10)
+            with db_session("super_admin") as conn:
+                with conn.cursor() as cur:
+                    for pid in created_pub_ids[5:11]:
+                        cur.execute(
+                            "INSERT INTO researcher_publications (researcher_id, publication_id, match_confidence, match_method, is_approved) VALUES (%s, %s, 1.0, 'pytest', TRUE);",
+                            (res_a_id, pid),
+                        )
+                    for pid in created_pub_ids[:10]:
+                        cur.execute(
+                            "INSERT INTO researcher_publications (researcher_id, publication_id, match_confidence, match_method, is_approved) VALUES (%s, %s, 1.0, 'pytest', TRUE);",
+                            (res_b_id, pid),
+                        )
+                    cur.execute("UPDATE researchers SET publication_count = 11 WHERE id = %s;", (res_a_id,))
+                    cur.execute("UPDATE researchers SET publication_count = 10 WHERE id = %s;", (res_b_id,))
+                conn.commit()
+
+            # Qualifying Associate Professor (>= Asst. Prof & >= 10 pubs) is now visible!
             pub_after = client.get("/api/v1/researchers?q=Test+Alpha+Investigator").json()
             assert pub_after["total"] == 1
             slug_a = pub_after["items"][0]["slug"]
 
-            # 8. Change researcher affiliation -> verify prior appointment is PRESERVED, never overwritten!
+            # 8. Career transition -> verify prior appointment is PRESERVED, never overwritten!
             trans_resp = client.post(
                 f"/api/v1/admin/researchers/{res_a_id}/change-affiliation",
                 headers=headers,
@@ -265,7 +327,7 @@ def test_full_end_to_end_milestone_workflow() -> None:
             assert sum(1 for a in prof_detail["appointments"] if a["is_current"]) == 1
             assert sum(1 for a in prof_detail["appointments"] if not a["is_current"]) == 1
 
-            # 9. Test Reversible Duplicate Merge & Unmerge!
+            # 9. Reversible Duplicate Merge & Unmerge
             merge_resp = client.post(
                 "/api/v1/admin/duplicates/merge",
                 headers=headers,
@@ -278,13 +340,11 @@ def test_full_end_to_end_milestone_workflow() -> None:
             assert merge_resp.status_code == 200
             merge_id = merge_resp.json()["merge_history_id"]
 
-            # Merged record returns 404 directly, while searching its preserved name variant resolves to surviving profile!
             assert client.get(f"/api/v1/researchers/{res_b_id}").status_code == 404
             variant_lookup = client.get("/api/v1/researchers?q=Test+Beta+Duplicate").json()
             assert variant_lookup["total"] == 1
             assert variant_lookup["items"][0]["id"] == res_a_id
 
-            # Revert merge -> merged profile restored as independent published profile!
             rev_resp = client.post(
                 f"/api/v1/admin/merges/{merge_id}/revert",
                 headers=headers,
@@ -313,9 +373,10 @@ def test_full_end_to_end_milestone_workflow() -> None:
             assert ver_resp.status_code == 200
 
         finally:
-            # Clean up all temporary test entities so zero synthetic data remains in `brd_db`
             with db_session("super_admin") as conn:
                 with conn.cursor() as cur:
+                    if created_pub_ids:
+                        cur.execute("DELETE FROM publications WHERE id = ANY(%s::uuid[]);", (created_pub_ids,))
                     if created_res_ids:
                         cur.execute("DELETE FROM verification_records WHERE entity_id = ANY(%s::uuid[]);", (created_res_ids,))
                         cur.execute("DELETE FROM researchers WHERE id = ANY(%s::uuid[]);", (created_res_ids,))

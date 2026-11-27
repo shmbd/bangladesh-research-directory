@@ -929,6 +929,13 @@ def main() -> None:
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     master_path = REGISTRY_DIR / "bangladesh_institutions_master.json"
 
+    if "--offline" in sys.argv and master_path.exists():
+        saved = json.loads(master_path.read_text(encoding="utf-8"))
+        normalized = saved.get("institutions", [])
+        stats = seed_registry_to_db(normalized)
+        print(f"Seeded {len(normalized)} institutions from committed master registry: {stats}")
+        return
+
     print("Fetching real Bangladesh institutional registry from ROR API v2...")
     raw_items = fetch_all_ror_bangladesh()
     print(f"Fetched {len(raw_items)} organizations from ROR v2.")

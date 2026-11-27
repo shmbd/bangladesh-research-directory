@@ -9,101 +9,54 @@ export function Footer() {
         borderColor: "var(--border-subtle)",
       }}
     >
-      <div className="brd-container py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+      <div className="brd-container py-10">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           <div className="md:col-span-2">
             <div className="font-serif text-lg font-bold">
               Bangladesh Research Directory (BRD)
             </div>
             <p
-              className="mt-2 text-sm max-w-xl"
+              className="mt-2 text-sm max-w-2xl"
               style={{ color: "var(--text-secondary)" }}
             >
-              A national research intelligence platform documenting scientists,
-              researchers, academicians, institutions, laboratories, and scholarly
-              publications across Bangladesh using transparent, evidence-backed
-              verification.
+              Evidence-verified academic and research intelligence platform. Initial launch
+              indexes qualifying <strong>University of Dhaka (DU)</strong> faculty holding the
+              rank of <strong>Assistant Professor or higher</strong> with at least{" "}
+              <strong>10 scholarly publications</strong>, built on an extensible multi-university
+              schema.
             </p>
             <p className="mt-3 text-xs" style={{ color: "var(--text-muted)" }}>
-              Data Governance Principle: BRD indexes only publicly available official
-              institutional and open scholarly metadata (ROR, ORCID, Crossref, PubMed,
-              OpenAlex). Personal phone numbers, home addresses, NIDs, and private
-              emails are strictly excluded.
+              Data Governance: Sourced exclusively from public scholarly registries (ORCID Public API v3.0,
+              ROR v2, Crossref, PubMed). Personal phone numbers, home addresses, and private emails are excluded.
             </p>
           </div>
 
           <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider">
-              Directory &amp; Discovery
+            <h3 className="text-xs font-semibold uppercase tracking-wider">
+              Platform Navigation
             </h3>
             <ul
               className="mt-3 space-y-2 text-sm"
               style={{ color: "var(--text-secondary)" }}
             >
               <li>
+                <Link href="/" className="hover:underline">
+                  Home &amp; Analytical Overview
+                </Link>
+              </li>
+              <li>
                 <Link href="/researchers" className="hover:underline">
-                  Researcher Directory
+                  Researchers / Academicians
                 </Link>
               </li>
               <li>
                 <Link href="/institutions" className="hover:underline">
-                  Institutional Registry
+                  Institutions
                 </Link>
               </li>
               <li>
                 <Link href="/research-fields" className="hover:underline">
-                  Scientific Discipline Taxonomy
-                </Link>
-              </li>
-              <li>
-                <Link href="/publications" className="hover:underline">
-                  Publication Index
-                </Link>
-              </li>
-              <li>
-                <Link href="/analytics" className="hover:underline">
-                  National Research Intelligence
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wider">
-              Participation &amp; Governance
-            </h3>
-            <ul
-              className="mt-3 space-y-2 text-sm"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <li>
-                <Link href="/claim" className="hover:underline">
-                  Researcher Self-Registration &amp; Claims
-                </Link>
-              </li>
-              <li>
-                <Link href="/about" className="hover:underline">
-                  Verification &amp; Data Collection Policy
-                </Link>
-              </li>
-              <li>
-                <Link href="/about#privacy" className="hover:underline">
-                  Privacy &amp; Correction Procedures
-                </Link>
-              </li>
-              <li>
-                <a
-                  href="/api/docs"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:underline"
-                >
-                  REST API v1 Documentation (OpenAPI)
-                </a>
-              </li>
-              <li>
-                <Link href="/admin" className="hover:underline">
-                  Editorial &amp; Verification Dashboard
+                  Research Fields
                 </Link>
               </li>
             </ul>
@@ -118,10 +71,10 @@ export function Footer() {
           }}
         >
           <span>
-            Bangladesh Research Directory — National Scholarly &amp; Institutional Registry
+            Bangladesh Research Directory — University of Dhaka Initial Faculty Cohort
           </span>
           <span>
-            Verified, Partially Verified, and Unverified records are explicitly labeled on all profiles.
+            Inclusion Filter: Rank &ge; Assistant Professor &amp; Publications &ge; 10
           </span>
         </div>
       </div>

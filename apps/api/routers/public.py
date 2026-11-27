@@ -1,8 +1,14 @@
 """
-Public Versioned REST API (/api/v1) — Sections 11, 13, 14, 15, 16.
+Public Versioned REST API (/api/v1).
 
-Exposes ONLY approved/published public records (enforced both in SQL WHERE clauses
-and PostgreSQL Row Level Security with `app.current_user_role = 'public_visitor'`).
+Enforces strict researcher inclusion criteria consistently across all public endpoints,
+institutional counts, Research Field counts, and Home page analytical graphs:
+1. Initial institutional scope: Active published institutions (`i.visibility = 'published'`,
+   currently University of Dhaka for initial launch; schema remains extensible).
+2. Minimum Academic Rank: Assistant Professor or higher
+   (`primary_category_slug IN ('professor-emeritus', 'associate-professor', 'assistant-professor')`).
+   Strictly excludes Lecturers and non-faculty roles.
+3. Minimum Publications: At least 10 publications (`r.publication_count >= 10`).
 """
 from __future__ import annotations
 
@@ -24,7 +30,27 @@ from processing.normalization import (
     validate_public_institutional_email,
 )
 
-router = APIRouter(tags=["Public Research Intelligence API v1"], dependencies=[Depends(enforce_public_rate_limit)])
+router = APIRouter(
+    tags=["Public Research Intelligence API v1"],
+    dependencies=[Depends(enforce_public_rate_limit)],
+)
+
+ELIGIBLE_RANK_SLUGS = ("professor-emeritus", "associate-professor", "assistant-professor")
+MIN_PUBLICATION_COUNT = 10
+
+# Canonical SQL clause applied identically across Researchers, Institutions, Research Fields & Home Analytics
+ELIGIBLE_FACULTY_SQL = """
+    r.visibility = 'published'
+    AND r.merged_into_id IS NULL
+    AND r.is_active_researcher = TRUE
+    AND r.primary_category_slug IN ('professor-emeritus', 'associate-professor', 'assistant-professor')
+    AND r.publication_count >= 10
+    AND EXISTS (
+        SELECT 1 FROM institutions inst_scope
+        WHERE inst_scope.id = r.current_institution_id
+          AND inst_scope.visibility = 'published'
+    )
+"""
 
 STOPWORDS_DISCOVERY = {
     "find", "identify", "working", "on", "in", "at", "with", "of", "and", "for",
@@ -42,16 +68,10 @@ def _is_uuid(val: str) -> bool:
 
 
 def _build_discovery_tsquery(raw_query: str) -> str:
-    """
-    Transforms natural-language discovery queries (e.g. 'Find microbiologists working
-    on probiotics in Bangladesh') into clean boolean search tokens while preserving
-    meaningful scientific terms.
-    """
     cleaned = re.sub(r"[^a-zA-Z0-9\s\-]", " ", raw_query.lower())
     tokens = [t for t in cleaned.split() if len(t) >= 2 and t not in STOPWORDS_DISCOVERY]
     if not tokens:
         tokens = [t for t in cleaned.split() if len(t) >= 2]
-    # Normalize common plurals for stem-friendly matching
     expanded: list[str] = []
     for tok in tokens[:8]:
         if tok.endswith("ists") and len(tok) > 6:
@@ -62,7 +82,7 @@ def _build_discovery_tsquery(raw_query: str) -> str:
 
 
 # ------------------------------------------------------------------------------
-# 1. Researchers Directory & Permanent Profile Endpoint
+# 1. Researchers / Academicians Directory & Permanent Profile Endpoint
 # ------------------------------------------------------------------------------
 @router.get("/researchers")
 def list_researchers(
@@ -77,18 +97,15 @@ def list_researchers(
     city: str | None = None,
     verification_status: str | None = None,
     has_orcid: bool | None = None,
+    min_publications: int = Query(MIN_PUBLICATION_COUNT, ge=MIN_PUBLICATION_COUNT),
     publication_year: int | None = None,
-    active_only: bool = True,
-    sort_by: str = Query("relevance", pattern="^(relevance|name|publications|verified_recent)$"),
+    sort_by: str = Query("publications", pattern="^(relevance|name|publications|verified_recent)$"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(24, ge=1, le=100),
 ) -> dict[str, Any]:
-    where = ["r.visibility = 'published'", "r.merged_into_id IS NULL"]
-    params: list[Any] = []
+    where = [ELIGIBLE_FACULTY_SQL, "r.publication_count >= %s"]
+    params: list[Any] = [max(MIN_PUBLICATION_COUNT, min_publications)]
     rank_expr = "0.0"
-
-    if active_only:
-        where.append("r.is_active_researcher = TRUE")
 
     if q and q.strip():
         raw_q = q.strip()
@@ -98,8 +115,8 @@ def list_researchers(
             "r.search_vector @@ websearch_to_tsquery('english', %s) "
             "OR r.full_name ILIKE %s "
             "OR r.orcid = %s "
+            "OR u.name ILIKE %s "
             "OR i.official_name ILIKE %s "
-            "OR i.short_name ILIKE %s "
             "OR EXISTS (SELECT 1 FROM researcher_disciplines rd JOIN disciplines d ON d.id = rd.discipline_id WHERE rd.researcher_id = r.id AND (d.name ILIKE %s OR EXISTS (SELECT 1 FROM unnest(d.keywords) kw WHERE %s ILIKE '%%' || kw || '%%')))"
             "OR EXISTS (SELECT 1 FROM researcher_publications rp JOIN publications p ON p.id = rp.publication_id WHERE rp.researcher_id = r.id AND rp.is_approved = TRUE AND p.search_vector @@ websearch_to_tsquery('english', %s))"
             ")"
@@ -129,6 +146,8 @@ def list_researchers(
         params.append(f"%{department.strip()}%")
 
     if category_slug:
+        if category_slug not in ELIGIBLE_RANK_SLUGS:
+            return {"page": page, "page_size": page_size, "total": 0, "total_pages": 1, "items": []}
         where.append("r.primary_category_slug = %s")
         params.append(category_slug)
 
@@ -151,6 +170,10 @@ def list_researchers(
                     SELECT 1 FROM disciplines target
                     WHERE target.slug = %s AND (
                         r.primary_discipline_id = target.id
+                        OR EXISTS (
+                            SELECT 1 FROM disciplines child
+                            WHERE child.parent_id = target.id AND r.primary_discipline_id = child.id
+                        )
                         OR EXISTS (
                             SELECT 1 FROM researcher_disciplines rd
                             JOIN disciplines d ON d.id = rd.discipline_id
@@ -195,16 +218,12 @@ def list_researchers(
 
     if sort_by == "name":
         order_sql = "r.full_name ASC"
-    elif sort_by == "publications":
-        order_sql = "r.publication_count DESC, r.full_name ASC"
     elif sort_by == "verified_recent":
         order_sql = "r.last_verified_at DESC NULLS LAST, r.publication_count DESC"
+    elif sort_by == "relevance" and q and q.strip():
+        order_sql = "relevance_score DESC, r.publication_count DESC, r.full_name ASC"
     else:
-        order_sql = (
-            "relevance_score DESC, "
-            "CASE r.verification_status WHEN 'verified' THEN 1 WHEN 'partially_verified' THEN 2 ELSE 3 END ASC, "
-            "r.publication_count DESC, r.full_name ASC"
-        )
+        order_sql = "r.publication_count DESC, r.full_name ASC"
 
     offset = (page - 1) * page_size
 
@@ -299,18 +318,17 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
                 LEFT JOIN organization_units u ON u.id = r.current_unit_id
                 LEFT JOIN researcher_categories rc ON rc.slug = r.primary_category_slug
                 LEFT JOIN disciplines d ON d.id = r.primary_discipline_id
-                WHERE {cond} AND r.visibility = 'published' AND r.merged_into_id IS NULL
+                WHERE {cond} AND {ELIGIBLE_FACULTY_SQL}
                 LIMIT 1;
                 """,
                 (id_or_slug,),
             )
             profile = cur.fetchone()
             if not profile:
-                raise HTTPException(status_code=404, detail="Published researcher profile not found.")
+                raise HTTPException(status_code=404, detail="Eligible published faculty profile not found.")
 
             rid = profile["id"]
 
-            # Historical & current appointments (never overwritten!)
             cur.execute(
                 """
                 SELECT a.id, a.institution_id, i.slug AS institution_slug,
@@ -329,7 +347,6 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
             )
             appointments = cur.fetchall()
 
-            # Academic qualifications
             cur.execute(
                 """
                 SELECT id, degree_level, degree_title, subject, awarding_institution,
@@ -342,7 +359,6 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
             )
             qualifications = cur.fetchall()
 
-            # Associated disciplines
             cur.execute(
                 """
                 SELECT d.id, d.slug, d.name, d.level, rd.is_primary, rd.confidence
@@ -355,7 +371,6 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
             )
             disciplines = cur.fetchall()
 
-            # Approved publications (with historical paper affiliation preserved separately!)
             cur.execute(
                 """
                 SELECT p.id, p.title, p.doi, p.pmid, p.journal_name, p.publisher,
@@ -373,32 +388,6 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
             )
             publications = cur.fetchall()
 
-            # Research groups & projects
-            cur.execute(
-                """
-                SELECT rg.id, rg.slug, rg.name, rg.short_name, rgm.role, i.official_name AS institution_name
-                FROM research_group_members rgm
-                JOIN research_groups rg ON rg.id = rgm.research_group_id
-                JOIN institutions i ON i.id = rg.institution_id
-                WHERE rgm.researcher_id = %s AND rg.visibility = 'published';
-                """,
-                (rid,),
-            )
-            research_groups = cur.fetchall()
-
-            cur.execute(
-                """
-                SELECT p.id, p.title, p.funding_agency, p.start_year, p.end_year, p.status, p.project_url
-                FROM research_projects p
-                WHERE p.principal_investigator_id = %s
-                   OR EXISTS (SELECT 1 FROM research_project_members pm WHERE pm.project_id = p.id AND pm.researcher_id = %s)
-                ORDER BY p.start_year DESC NULLS LAST;
-                """,
-                (rid, rid),
-            )
-            projects = cur.fetchall()
-
-            # Public verification summary log
             cur.execute(
                 """
                 SELECT verification_dimension, verification_outcome, source_name,
@@ -418,14 +407,14 @@ def get_researcher_profile(id_or_slug: str) -> dict[str, Any]:
         "qualifications": qualifications,
         "disciplines": disciplines,
         "publications": publications,
-        "research_groups": research_groups,
-        "projects": projects,
+        "research_groups": [],
+        "projects": [],
         "verification_history": verifications,
     }
 
 
 # ------------------------------------------------------------------------------
-# 2. Institutional Registry & Institution Detail Endpoints
+# 2. Extensible Institutional Registry & Institution Detail Endpoints
 # ------------------------------------------------------------------------------
 @router.get("/institutions")
 def list_institutions(
@@ -472,9 +461,7 @@ def list_institutions(
         params.append(verification_status)
 
     if has_researchers is True:
-        where.append(
-            "EXISTS (SELECT 1 FROM researchers r WHERE r.current_institution_id = i.id AND r.visibility = 'published' AND r.merged_into_id IS NULL)"
-        )
+        where.append(f"EXISTS (SELECT 1 FROM researchers r WHERE r.current_institution_id = i.id AND {ELIGIBLE_FACULTY_SQL})")
 
     where_sql = " AND ".join(where)
     offset = (page - 1) * page_size
@@ -495,8 +482,7 @@ def list_institutions(
                     (
                         SELECT COUNT(*) FROM researchers r
                         WHERE r.current_institution_id = i.id
-                          AND r.visibility = 'published'
-                          AND r.merged_into_id IS NULL
+                          AND {ELIGIBLE_FACULTY_SQL}
                     ) AS researcher_count,
                     (
                         SELECT COUNT(*) FROM organization_units u
@@ -544,50 +530,25 @@ def get_institution_detail(id_or_slug: str) -> dict[str, Any]:
             inst_id = inst["id"]
 
             cur.execute(
-                """
-                SELECT id, slug, official_name, short_name, category, official_website, verification_status
-                FROM institutions
-                WHERE parent_institution_id = %s AND visibility = 'published'
-                ORDER BY official_name ASC;
-                """,
-                (inst_id,),
-            )
-            affiliated_centres = cur.fetchall()
-
-            cur.execute(
-                """
+                f"""
                 SELECT u.id, u.parent_unit_id, u.unit_type, u.name, u.short_name,
                        u.official_url, u.staff_directory_url, u.verification_status,
                        d.name AS discipline_name, d.slug AS discipline_slug,
                        (
                            SELECT COUNT(*) FROM researchers r
-                           WHERE r.current_unit_id = u.id AND r.visibility = 'published' AND r.merged_into_id IS NULL
+                           WHERE r.current_unit_id = u.id AND {ELIGIBLE_FACULTY_SQL}
                        ) AS researcher_count
                 FROM organization_units u
                 LEFT JOIN disciplines d ON d.id = u.primary_discipline_id
                 WHERE u.institution_id = %s AND u.is_active = TRUE
-                ORDER BY u.unit_type ASC, u.name ASC;
+                ORDER BY researcher_count DESC, u.unit_type ASC, u.name ASC;
                 """,
                 (inst_id,),
             )
             units = cur.fetchall()
 
             cur.execute(
-                """
-                SELECT rg.id, rg.slug, rg.name, rg.short_name, rg.description,
-                       rg.website_url, rg.focus_areas, rg.verification_status,
-                       r.full_name AS lead_researcher_name, r.slug AS lead_researcher_slug
-                FROM research_groups rg
-                LEFT JOIN researchers r ON r.id = rg.lead_researcher_id
-                WHERE rg.institution_id = %s AND rg.visibility = 'published'
-                ORDER BY rg.name ASC;
-                """,
-                (inst_id,),
-            )
-            research_groups = cur.fetchall()
-
-            cur.execute(
-                """
+                f"""
                 SELECT r.id, r.slug, r.full_name, r.current_designation,
                        rc.name AS category_name, u.name AS department_name,
                        d.name AS primary_discipline_name,
@@ -596,27 +557,28 @@ def get_institution_detail(id_or_slug: str) -> dict[str, Any]:
                 LEFT JOIN researcher_categories rc ON rc.slug = r.primary_category_slug
                 LEFT JOIN organization_units u ON u.id = r.current_unit_id
                 LEFT JOIN disciplines d ON d.id = r.primary_discipline_id
-                WHERE r.current_institution_id = %s AND r.visibility = 'published' AND r.merged_into_id IS NULL
+                WHERE r.current_institution_id = %s AND {ELIGIBLE_FACULTY_SQL}
                 ORDER BY r.publication_count DESC, r.full_name ASC
-                LIMIT 50;
+                LIMIT 100;
                 """,
                 (inst_id,),
             )
             researchers = cur.fetchall()
 
             cur.execute(
-                """
+                f"""
                 SELECT DISTINCT p.id, p.title, p.doi, p.journal_name,
                        p.publication_year, p.publication_type, p.citation_count
                 FROM publications p
                 JOIN researcher_publications rp ON rp.publication_id = p.id
                 JOIN researchers r ON r.id = rp.researcher_id
-                WHERE (r.current_institution_id = %s OR rp.historical_institution_id = %s)
+                WHERE r.current_institution_id = %s
+                  AND {ELIGIBLE_FACULTY_SQL}
                   AND rp.is_approved = TRUE AND p.visibility = 'published'
                 ORDER BY p.publication_year DESC NULLS LAST
-                LIMIT 30;
+                LIMIT 40;
                 """,
-                (inst_id, inst_id),
+                (inst_id,),
             )
             publications = cur.fetchall()
 
@@ -636,9 +598,9 @@ def get_institution_detail(id_or_slug: str) -> dict[str, Any]:
     inst_clean = {k: v for k, v in inst.items() if k != "search_vector"}
     return {
         "institution": inst_clean,
-        "affiliated_centres": affiliated_centres,
+        "affiliated_centres": [],
         "organization_units": units,
-        "research_groups": research_groups,
+        "research_groups": [],
         "researchers": researchers,
         "publications": publications,
         "verification_history": verifications,
@@ -655,15 +617,105 @@ def get_institution_researchers(
 
 
 # ------------------------------------------------------------------------------
-# 3. Departments, Scientific Disciplines, Publications & Research Groups
+# 3. Research Fields (Scientific Disciplines), Departments & Categories
 # ------------------------------------------------------------------------------
+@router.get("/disciplines")
+def list_disciplines() -> dict[str, Any]:
+    with db_session("public_visitor") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT
+                    d.id, d.slug, d.name, d.parent_id, d.level, d.description,
+                    d.keywords, d.alternative_names, d.sort_order,
+                    (
+                        SELECT COUNT(DISTINCT r.id)
+                        FROM researchers r
+                        LEFT JOIN researcher_disciplines rd ON rd.researcher_id = r.id
+                        WHERE {ELIGIBLE_FACULTY_SQL}
+                          AND (r.primary_discipline_id = d.id OR rd.discipline_id = d.id)
+                    ) AS researcher_count,
+                    (
+                        SELECT COUNT(DISTINCT r.id)
+                        FROM researchers r
+                        LEFT JOIN researcher_disciplines rd ON rd.researcher_id = r.id
+                        WHERE {ELIGIBLE_FACULTY_SQL}
+                          AND (
+                              r.primary_discipline_id = d.id
+                              OR rd.discipline_id = d.id
+                              OR EXISTS (
+                                  SELECT 1 FROM disciplines ch
+                                  WHERE ch.parent_id = d.id
+                                    AND (r.primary_discipline_id = ch.id OR rd.discipline_id = ch.id)
+                              )
+                          )
+                    ) AS total_researchers_with_sub,
+                    (
+                        SELECT COUNT(DISTINCT rp.publication_id)
+                        FROM researcher_publications rp
+                        JOIN researchers r ON r.id = rp.researcher_id
+                        LEFT JOIN researcher_disciplines rd ON rd.researcher_id = r.id
+                        WHERE {ELIGIBLE_FACULTY_SQL}
+                          AND rp.is_approved = TRUE
+                          AND (
+                              r.primary_discipline_id = d.id
+                              OR rd.discipline_id = d.id
+                              OR EXISTS (
+                                  SELECT 1 FROM disciplines ch
+                                  WHERE ch.parent_id = d.id
+                                    AND (r.primary_discipline_id = ch.id OR rd.discipline_id = ch.id)
+                              )
+                          )
+                    ) AS publication_count
+                FROM disciplines d
+                WHERE d.is_active = TRUE
+                ORDER BY d.level ASC, total_researchers_with_sub DESC, d.sort_order ASC, d.name ASC;
+                """
+            )
+            rows = cur.fetchall()
+
+    by_parent: dict[str | None, list[dict[str, Any]]] = {}
+    for row in rows:
+        pid = str(row["parent_id"]) if row["parent_id"] else None
+        by_parent.setdefault(pid, []).append(dict(row))
+
+    tree: list[dict[str, Any]] = []
+    for root in by_parent.get(None, []):
+        children = by_parent.get(str(root["id"]), [])
+        root["subdisciplines"] = children
+        tree.append(root)
+
+    tree.sort(key=lambda x: (-int(x.get("total_researchers_with_sub") or 0), x.get("name") or ""))
+    return {"total_disciplines": len(rows), "tree": tree, "flat": rows}
+
+
+@router.get("/categories")
+def list_researcher_categories() -> dict[str, Any]:
+    with db_session("public_visitor") as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT rc.*,
+                       (
+                           SELECT COUNT(*) FROM researchers r
+                           WHERE r.primary_category_slug = rc.slug
+                             AND {ELIGIBLE_FACULTY_SQL}
+                       ) AS researcher_count
+                FROM researcher_categories rc
+                WHERE rc.slug IN ('professor-emeritus', 'associate-professor', 'assistant-professor')
+                ORDER BY rc.rank_order ASC;
+                """
+            )
+            return {"items": cur.fetchall()}
+
+
 @router.get("/departments")
 def list_departments(
     q: str | None = None,
     institution_id: str | None = None,
     unit_type: str | None = None,
     page: int = Query(1, ge=1),
-    page_size: int = Query(30, ge=1, le=100),
+    page_size: int = Query(50, ge=1, le=100),
 ) -> dict[str, Any]:
     where = ["u.is_active = TRUE", "i.visibility = 'published'"]
     params: list[Any] = []
@@ -693,18 +745,16 @@ def list_departments(
                        u.verification_status,
                        i.id AS institution_id, i.slug AS institution_slug,
                        i.official_name AS institution_name, i.short_name AS institution_short_name,
-                       p.name AS parent_unit_name,
                        d.name AS discipline_name, d.slug AS discipline_slug,
                        (
                            SELECT COUNT(*) FROM researchers r
-                           WHERE r.current_unit_id = u.id AND r.visibility = 'published' AND r.merged_into_id IS NULL
+                           WHERE r.current_unit_id = u.id AND {ELIGIBLE_FACULTY_SQL}
                        ) AS researcher_count
                 FROM organization_units u
                 JOIN institutions i ON i.id = u.institution_id
-                LEFT JOIN organization_units p ON p.id = u.parent_unit_id
                 LEFT JOIN disciplines d ON d.id = u.primary_discipline_id
                 WHERE {where_sql}
-                ORDER BY researcher_count DESC, i.official_name ASC, u.name ASC
+                ORDER BY researcher_count DESC, u.name ASC
                 LIMIT %s OFFSET %s;
                 """,
                 params + [page_size, offset],
@@ -713,250 +763,91 @@ def list_departments(
     return {"page": page, "page_size": page_size, "total": total, "items": items}
 
 
-@router.get("/disciplines")
-def list_disciplines() -> dict[str, Any]:
-    with db_session("public_visitor") as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    d.id, d.slug, d.name, d.parent_id, d.level, d.description,
-                    d.keywords, d.alternative_names, d.sort_order,
-                    (
-                        SELECT COUNT(DISTINCT r.id)
-                        FROM researchers r
-                        LEFT JOIN researcher_disciplines rd ON rd.researcher_id = r.id
-                        WHERE r.visibility = 'published' AND r.merged_into_id IS NULL
-                          AND (r.primary_discipline_id = d.id OR rd.discipline_id = d.id)
-                    ) AS researcher_count,
-                    (
-                        SELECT COUNT(*) FROM publications p
-                        WHERE p.visibility = 'published' AND p.primary_discipline_id = d.id
-                    ) AS publication_count
-                FROM disciplines d
-                WHERE d.is_active = TRUE
-                ORDER BY d.level ASC, d.sort_order ASC, d.name ASC;
-                """
-            )
-            rows = cur.fetchall()
-
-    by_parent: dict[str | None, list[dict[str, Any]]] = {}
-    for row in rows:
-        pid = str(row["parent_id"]) if row["parent_id"] else None
-        by_parent.setdefault(pid, []).append(dict(row))
-
-    tree: list[dict[str, Any]] = []
-    for root in by_parent.get(None, []):
-        children = by_parent.get(str(root["id"]), [])
-        root["subdisciplines"] = children
-        root["total_researchers_with_sub"] = root["researcher_count"] + sum(c["researcher_count"] for c in children)
-        tree.append(root)
-
-    return {"total_disciplines": len(rows), "tree": tree, "flat": rows}
-
-
-@router.get("/categories")
-def list_researcher_categories() -> dict[str, Any]:
-    with db_session("public_visitor") as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT rc.*,
-                       (
-                           SELECT COUNT(*) FROM researchers r
-                           WHERE r.primary_category_slug = rc.slug
-                             AND r.visibility = 'published'
-                             AND r.merged_into_id IS NULL
-                       ) AS researcher_count
-                FROM researcher_categories rc
-                ORDER BY rc.rank_order ASC;
-                """
-            )
-            return {"items": cur.fetchall()}
-
-
 @router.get("/publications")
 def list_publications(
     q: str | None = None,
     year: int | None = None,
     publication_type: str | None = None,
     discipline: str | None = None,
-    institution_id: str | None = None,
-    international_only: bool = False,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ) -> dict[str, Any]:
-    where = ["p.visibility = 'published'"]
+    where = [
+        "p.visibility = 'published'",
+        f"""EXISTS (
+            SELECT 1 FROM researcher_publications rp
+            JOIN researchers r ON r.id = rp.researcher_id
+            WHERE rp.publication_id = p.id AND rp.is_approved = TRUE AND {ELIGIBLE_FACULTY_SQL}
+        )""",
+    ]
     params: list[Any] = []
-
     if q and q.strip():
         raw_q = q.strip()
         ts_q = _build_discovery_tsquery(raw_q)
         like_q = f"%{raw_q}%"
-        where.append(
-            "(p.search_vector @@ websearch_to_tsquery('english', %s) OR p.title ILIKE %s OR p.doi = %s OR p.journal_name ILIKE %s)"
-        )
-        params.extend([ts_q, like_q, raw_q.lower(), like_q])
-
+        where.append("(p.search_vector @@ websearch_to_tsquery('english', %s) OR p.title ILIKE %s OR p.doi = %s)")
+        params.extend([ts_q, like_q, raw_q.lower()])
     if year:
         where.append("p.publication_year = %s")
         params.append(year)
-
     if publication_type:
         where.append("p.publication_type = %s")
         params.append(publication_type)
-
     if discipline:
-        if _is_uuid(discipline):
-            where.append("p.primary_discipline_id = %s")
-            params.append(discipline)
-        else:
-            where.append("d.slug = %s")
-            params.append(discipline)
-
-    if institution_id and _is_uuid(institution_id):
-        where.append(
-            """
-            EXISTS (
-                SELECT 1 FROM researcher_publications rp
-                JOIN researchers r ON r.id = rp.researcher_id
-                WHERE rp.publication_id = p.id
-                  AND rp.is_approved = TRUE
-                  AND (r.current_institution_id = %s OR rp.historical_institution_id = %s)
-            )
-            """
-        )
-        params.extend([institution_id, institution_id])
-
-    if international_only:
-        where.append("p.has_international_collaboration = TRUE")
+        where.append("d.slug = %s")
+        params.append(discipline)
 
     where_sql = " AND ".join(where)
     offset = (page - 1) * page_size
-
     with db_session("public_visitor") as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"""
-                SELECT COUNT(*) AS cnt
-                FROM publications p
-                LEFT JOIN disciplines d ON d.id = p.primary_discipline_id
-                WHERE {where_sql};
-                """,
+                f"SELECT COUNT(*) AS cnt FROM publications p LEFT JOIN disciplines d ON d.id = p.primary_discipline_id WHERE {where_sql};",
                 params,
             )
             total = cur.fetchone()["cnt"]
-
             cur.execute(
                 f"""
-                SELECT
-                    p.id, p.title, p.doi, p.pmid, p.journal_name, p.publisher,
-                    p.publication_year, p.publication_type, p.abstract,
-                    p.authors_json, p.collaborator_countries,
-                    p.has_international_collaboration, p.citation_count,
-                    p.is_open_access, p.source_provider, p.landing_page_url,
-                    d.name AS discipline_name, d.slug AS discipline_slug,
-                    COALESCE(
-                        (
-                            SELECT json_agg(json_build_object(
-                                'id', r.id,
-                                'slug', r.slug,
-                                'full_name', r.full_name,
-                                'author_position_label', rp.author_position_label
-                            ))
-                            FROM researcher_publications rp
-                            JOIN researchers r ON r.id = rp.researcher_id
-                            WHERE rp.publication_id = p.id
-                              AND rp.is_approved = TRUE
-                              AND r.visibility = 'published'
-                              AND r.merged_into_id IS NULL
-                        ),
-                        '[]'::json
-                    ) AS linked_researchers
+                SELECT p.id, p.title, p.doi, p.pmid, p.journal_name, p.publication_year,
+                       p.publication_type, p.source_provider, p.landing_page_url,
+                       d.name AS discipline_name, d.slug AS discipline_slug
                 FROM publications p
                 LEFT JOIN disciplines d ON d.id = p.primary_discipline_id
                 WHERE {where_sql}
-                ORDER BY p.publication_year DESC NULLS LAST, p.citation_count DESC, p.title ASC
+                ORDER BY p.publication_year DESC NULLS LAST, p.title ASC
                 LIMIT %s OFFSET %s;
                 """,
                 params + [page_size, offset],
             )
             items = cur.fetchall()
-
-    return {
-        "page": page,
-        "page_size": page_size,
-        "total": total,
-        "total_pages": max(1, (total + page_size - 1) // page_size),
-        "items": items,
-    }
-
-
-@router.get("/research-groups")
-def list_research_groups(
-    q: str | None = None,
-    institution_id: str | None = None,
-    discipline: str | None = None,
-) -> dict[str, Any]:
-    where = ["rg.visibility = 'published'"]
-    params: list[Any] = []
-    if q and q.strip():
-        like_q = f"%{q.strip()}%"
-        where.append("(rg.name ILIKE %s OR rg.description ILIKE %s)")
-        params.extend([like_q, like_q])
-    if institution_id and _is_uuid(institution_id):
-        where.append("rg.institution_id = %s")
-        params.append(institution_id)
-    if discipline:
-        where.append("d.slug = %s")
-        params.append(discipline)
-
-    with db_session("public_visitor") as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT rg.id, rg.slug, rg.name, rg.short_name, rg.description,
-                       rg.website_url, rg.focus_areas, rg.keywords, rg.established_year,
-                       rg.verification_status,
-                       i.id AS institution_id, i.slug AS institution_slug,
-                       i.official_name AS institution_name, i.short_name AS institution_short_name,
-                       u.name AS unit_name,
-                       d.name AS discipline_name, d.slug AS discipline_slug,
-                       lr.full_name AS lead_researcher_name, lr.slug AS lead_researcher_slug,
-                       (SELECT COUNT(*) FROM research_group_members m WHERE m.research_group_id = rg.id AND m.is_active = TRUE) AS member_count
-                FROM research_groups rg
-                JOIN institutions i ON i.id = rg.institution_id
-                LEFT JOIN organization_units u ON u.id = rg.unit_id
-                LEFT JOIN disciplines d ON d.id = rg.primary_discipline_id
-                LEFT JOIN researchers lr ON lr.id = rg.lead_researcher_id
-                WHERE {' AND '.join(where)}
-                ORDER BY member_count DESC, rg.name ASC;
-                """,
-                params,
-            )
-            return {"items": cur.fetchall()}
+    return {"page": page, "page_size": page_size, "total": total, "total_pages": max(1, (total + page_size - 1) // page_size), "items": items}
 
 
 # ------------------------------------------------------------------------------
-# 4. National Research Intelligence, Statistics & Collaboration Network
+# 4. Home Page Analytical Graphs & Summary Statistics
 # ------------------------------------------------------------------------------
 @router.get("/statistics")
 def get_national_statistics() -> dict[str, Any]:
     """
-    Returns strictly factual database counts alongside clearly labeled external
-    national reference denominators (Section 14 & Section 22.13-15).
+    Aggregates analytical chart datasets strictly over eligible faculty:
+    - University of Dhaka (initial active institution scope; extensible schema)
+    - Academic Rank >= Assistant Professor (Assistant Professor, Associate Professor, Professor)
+    - Minimum Publications >= 10 (`publication_count >= 10`)
     """
     with db_session("public_visitor") as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT
-                    COUNT(*) FILTER (WHERE visibility = 'published' AND merged_into_id IS NULL) AS published_researchers,
-                    COUNT(*) FILTER (WHERE visibility = 'published' AND merged_into_id IS NULL AND verification_status = 'verified') AS verified_researchers,
-                    COUNT(*) FILTER (WHERE visibility = 'published' AND merged_into_id IS NULL AND verification_status = 'partially_verified') AS partially_verified_researchers,
-                    COUNT(*) FILTER (WHERE visibility = 'published' AND merged_into_id IS NULL AND verification_status = 'unverified') AS unverified_researchers,
-                    COUNT(*) FILTER (WHERE visibility = 'published' AND merged_into_id IS NULL AND orcid IS NOT NULL) AS orcid_linked_researchers
-                FROM researchers;
+                    COUNT(*) AS published_researchers,
+                    COUNT(*) FILTER (WHERE r.verification_status = 'verified') AS verified_researchers,
+                    COUNT(*) FILTER (WHERE r.verification_status = 'partially_verified') AS partially_verified_researchers,
+                    COALESCE(SUM(r.publication_count), 0) AS total_faculty_publications,
+                    COALESCE(ROUND(AVG(r.publication_count)::numeric, 1), 0) AS avg_publications_per_faculty,
+                    COALESCE(MAX(r.publication_count), 0) AS max_publications_per_faculty,
+                    COUNT(DISTINCT r.current_unit_id) AS active_departments
+                FROM researchers r
+                WHERE {ELIGIBLE_FACULTY_SQL};
                 """
             )
             res_counts = cur.fetchone()
@@ -964,219 +855,202 @@ def get_national_statistics() -> dict[str, Any]:
             cur.execute("SELECT COUNT(*) AS cnt FROM institutions WHERE visibility = 'published';")
             inst_total = cur.fetchone()["cnt"]
 
-            cur.execute("SELECT COUNT(*) AS cnt FROM organization_units WHERE is_active = TRUE;")
-            unit_total = cur.fetchone()["cnt"]
-
-            cur.execute("SELECT COUNT(*) AS cnt FROM publications WHERE visibility = 'published';")
-            pub_total = cur.fetchone()["cnt"]
-
-            cur.execute("SELECT COUNT(*) AS cnt FROM publications WHERE visibility = 'published' AND has_international_collaboration = TRUE;")
-            intl_pub_total = cur.fetchone()["cnt"]
-
-            cur.execute("SELECT COUNT(*) AS cnt FROM research_groups WHERE visibility = 'published';")
-            group_total = cur.fetchone()["cnt"]
-
-            # Breakdown by institutional category
+            # Primary Chart: How many qualifying researchers belong to each Research Field (Top-Level)
             cur.execute(
-                """
-                SELECT i.category,
-                       COUNT(DISTINCT i.id) AS institution_count,
-                       COUNT(DISTINCT r.id) AS researcher_count
-                FROM institutions i
-                LEFT JOIN researchers r ON r.current_institution_id = i.id
-                     AND r.visibility = 'published' AND r.merged_into_id IS NULL
-                WHERE i.visibility = 'published'
-                GROUP BY i.category
-                ORDER BY institution_count DESC;
+                f"""
+                SELECT
+                    sub.slug,
+                    sub.name,
+                    COUNT(sub.researcher_id) AS researcher_count,
+                    COALESCE(SUM(sub.publication_count), 0) AS publication_count
+                FROM (
+                    SELECT DISTINCT
+                        parent_d.id AS parent_id,
+                        parent_d.slug AS slug,
+                        parent_d.name AS name,
+                        r.id AS researcher_id,
+                        r.publication_count AS publication_count
+                    FROM disciplines parent_d
+                    JOIN disciplines d ON (d.id = parent_d.id OR d.parent_id = parent_d.id)
+                    JOIN researchers r ON (
+                        r.primary_discipline_id = d.id
+                        OR EXISTS (
+                            SELECT 1 FROM researcher_disciplines rd
+                            WHERE rd.researcher_id = r.id AND rd.discipline_id = d.id
+                        )
+                    )
+                    WHERE parent_d.level = 1
+                      AND parent_d.is_active = TRUE
+                      AND {ELIGIBLE_FACULTY_SQL}
+                ) sub
+                GROUP BY sub.parent_id, sub.slug, sub.name
+                HAVING COUNT(sub.researcher_id) > 0
+                ORDER BY researcher_count DESC, publication_count DESC, sub.name ASC;
                 """
             )
-            by_inst_category = cur.fetchall()
+            by_research_field = cur.fetchall()
 
-            # Breakdown by geographic division
+            # Exclusive Primary Top-Level Research Field Breakdown (sums 1:1 to published_researchers)
             cur.execute(
-                """
-                SELECT COALESCE(i.division, 'Unspecified') AS division,
-                       COUNT(DISTINCT i.id) AS institution_count,
-                       COUNT(DISTINCT r.id) AS researcher_count
-                FROM institutions i
-                LEFT JOIN researchers r ON r.current_institution_id = i.id
-                     AND r.visibility = 'published' AND r.merged_into_id IS NULL
-                WHERE i.visibility = 'published'
-                GROUP BY COALESCE(i.division, 'Unspecified')
-                ORDER BY institution_count DESC;
-                """
-            )
-            by_division = cur.fetchall()
-
-            # Top institutions by indexed researchers (factual count, NOT an evaluative ranking!)
-            cur.execute(
-                """
-                SELECT i.id, i.slug, i.official_name, i.short_name, i.category, i.division,
-                       COUNT(DISTINCT r.id) AS researcher_count,
-                       COUNT(DISTINCT u.id) AS unit_count
-                FROM institutions i
-                LEFT JOIN researchers r ON r.current_institution_id = i.id
-                     AND r.visibility = 'published' AND r.merged_into_id IS NULL
-                LEFT JOIN organization_units u ON u.institution_id = i.id AND u.is_active = TRUE
-                WHERE i.visibility = 'published'
-                GROUP BY i.id
-                HAVING COUNT(DISTINCT r.id) > 0 OR COUNT(DISTINCT u.id) > 0
-                ORDER BY researcher_count DESC, unit_count DESC
-                LIMIT 15;
-                """
-            )
-            by_institution = cur.fetchall()
-
-            # Researchers by scientific discipline
-            cur.execute(
-                """
-                SELECT d.slug, d.name, d.level,
-                       COUNT(DISTINCT r.id) AS researcher_count,
-                       (SELECT COUNT(*) FROM publications p WHERE p.primary_discipline_id = d.id AND p.visibility = 'published') AS publication_count
-                FROM disciplines d
-                LEFT JOIN researcher_disciplines rd ON rd.discipline_id = d.id
-                LEFT JOIN researchers r ON (r.id = rd.researcher_id OR r.primary_discipline_id = d.id)
-                     AND r.visibility = 'published' AND r.merged_into_id IS NULL
-                WHERE d.is_active = TRUE
-                GROUP BY d.id
-                HAVING COUNT(DISTINCT r.id) > 0
-                    OR (SELECT COUNT(*) FROM publications p WHERE p.primary_discipline_id = d.id AND p.visibility = 'published') > 0
-                ORDER BY researcher_count DESC, publication_count DESC;
-                """
-            )
-            by_discipline = cur.fetchall()
-
-            # Researchers by standardized designation category
-            cur.execute(
-                """
-                SELECT rc.slug, rc.name, rc.group_name,
-                       COUNT(r.id) AS researcher_count
-                FROM researcher_categories rc
-                LEFT JOIN researchers r ON r.primary_category_slug = rc.slug
-                     AND r.visibility = 'published' AND r.merged_into_id IS NULL
-                GROUP BY rc.slug, rc.name, rc.group_name, rc.rank_order
+                f"""
+                SELECT
+                    COALESCE(parent_d.slug, d.slug) AS slug,
+                    COALESCE(parent_d.name, d.name) AS name,
+                    COUNT(r.id) AS researcher_count,
+                    COALESCE(SUM(r.publication_count), 0) AS publication_count
+                FROM researchers r
+                JOIN disciplines d ON d.id = r.primary_discipline_id
+                LEFT JOIN disciplines parent_d ON parent_d.id = d.parent_id
+                WHERE d.is_active = TRUE AND {ELIGIBLE_FACULTY_SQL}
+                GROUP BY COALESCE(parent_d.slug, d.slug), COALESCE(parent_d.name, d.name)
                 HAVING COUNT(r.id) > 0
+                ORDER BY researcher_count DESC, publication_count DESC, name ASC;
+                """
+            )
+            by_primary_discipline = cur.fetchall()
+
+            # Complementary Chart 1: Academic Rank Distribution (Professor, Associate Professor, Assistant Professor)
+            cur.execute(
+                f"""
+                SELECT
+                    rc.slug,
+                    CASE rc.slug
+                        WHEN 'professor-emeritus' THEN 'Professor'
+                        ELSE rc.name
+                    END AS name,
+                    COUNT(r.id) AS researcher_count,
+                    COALESCE(SUM(r.publication_count), 0) AS publication_sum,
+                    COALESCE(ROUND(AVG(r.publication_count)::numeric, 1), 0) AS avg_publications
+                FROM researcher_categories rc
+                LEFT JOIN researchers r ON r.primary_category_slug = rc.slug AND {ELIGIBLE_FACULTY_SQL}
+                WHERE rc.slug IN ('professor-emeritus', 'associate-professor', 'assistant-professor')
+                GROUP BY rc.slug, rc.name, rc.rank_order
                 ORDER BY rc.rank_order ASC;
                 """
             )
             by_designation = cur.fetchall()
 
-            # Publications by year
+            # Complementary Chart 2: Top University of Dhaka Departments & Institutes
             cur.execute(
-                """
-                SELECT publication_year AS year, COUNT(*) AS count
-                FROM publications
-                WHERE visibility = 'published' AND publication_year IS NOT NULL
-                GROUP BY publication_year
-                ORDER BY publication_year DESC
+                f"""
+                SELECT
+                    COALESCE(u.name, 'University of Dhaka Faculty') AS department_name,
+                    COUNT(r.id) AS researcher_count,
+                    COALESCE(SUM(r.publication_count), 0) AS publication_sum
+                FROM researchers r
+                LEFT JOIN organization_units u ON u.id = r.current_unit_id
+                WHERE {ELIGIBLE_FACULTY_SQL}
+                GROUP BY COALESCE(u.name, 'University of Dhaka Faculty')
+                ORDER BY researcher_count DESC, publication_sum DESC
                 LIMIT 12;
                 """
             )
-            pubs_by_year = cur.fetchall()
+            by_department = cur.fetchall()
 
-            # Recently verified researcher profiles (for homepage)
+            # Complementary Chart 3: Publication Volume Brackets (Strictly >= 10)
             cur.execute(
+                f"""
+                SELECT bracket, researcher_count FROM (
+                    SELECT
+                        CASE
+                            WHEN r.publication_count BETWEEN 10 AND 19 THEN '10–19 publications'
+                            WHEN r.publication_count BETWEEN 20 AND 34 THEN '20–34 publications'
+                            WHEN r.publication_count BETWEEN 35 AND 49 THEN '35–49 publications'
+                            ELSE '50+ publications'
+                        END AS bracket,
+                        CASE
+                            WHEN r.publication_count BETWEEN 10 AND 19 THEN 1
+                            WHEN r.publication_count BETWEEN 20 AND 34 THEN 2
+                            WHEN r.publication_count BETWEEN 35 AND 49 THEN 3
+                            ELSE 4
+                        END AS sort_idx,
+                        COUNT(*) AS researcher_count
+                    FROM researchers r
+                    WHERE {ELIGIBLE_FACULTY_SQL}
+                    GROUP BY 1, 2
+                ) sub
+                ORDER BY sort_idx ASC;
                 """
+            )
+            by_publication_bracket = cur.fetchall()
+
+            # Active Institutions Count & Breakdown
+            cur.execute(
+                f"""
+                SELECT i.id, i.slug, i.official_name, i.short_name, i.category, i.division,
+                       COUNT(DISTINCT r.id) AS researcher_count,
+                       (SELECT COUNT(*) FROM organization_units u WHERE u.institution_id = i.id AND u.is_active = TRUE) AS unit_count
+                FROM institutions i
+                LEFT JOIN researchers r ON r.current_institution_id = i.id AND {ELIGIBLE_FACULTY_SQL}
+                WHERE i.visibility = 'published'
+                GROUP BY i.id
+                ORDER BY researcher_count DESC;
+                """
+            )
+            by_institution = cur.fetchall()
+
+            # Featured High-Impact Qualifying Faculty (for Homepage)
+            cur.execute(
+                f"""
                 SELECT r.id, r.slug, r.full_name, r.current_designation,
                        i.official_name AS institution_name, i.short_name AS institution_short_name,
-                       d.name AS discipline_name,
+                       i.slug AS institution_slug,
+                       u.name AS department_name,
+                       d.name AS primary_discipline_name,
                        r.verification_status, r.last_verified_at, r.orcid, r.publication_count
                 FROM researchers r
                 LEFT JOIN institutions i ON i.id = r.current_institution_id
+                LEFT JOIN organization_units u ON u.id = r.current_unit_id
                 LEFT JOIN disciplines d ON d.id = r.primary_discipline_id
-                WHERE r.visibility = 'published' AND r.merged_into_id IS NULL
-                ORDER BY
-                    CASE r.verification_status WHEN 'verified' THEN 1 WHEN 'partially_verified' THEN 2 ELSE 3 END ASC,
-                    r.last_verified_at DESC NULLS LAST,
-                    r.created_at DESC
+                WHERE {ELIGIBLE_FACULTY_SQL}
+                ORDER BY r.publication_count DESC, r.full_name ASC
                 LIMIT 6;
                 """
             )
-            recent_profiles = cur.fetchall()
-
-            cur.execute("SELECT value FROM system_configs WHERE key = 'national_reference_context';")
-            ref_cfg = (cur.fetchone() or {}).get("value") or {}
+            featured_profiles = cur.fetchall()
 
     return {
-        "database_counts": {
-            **res_counts,
-            "institutions_registered": inst_total,
-            "departments_and_units": unit_total,
-            "publications_indexed": pub_total,
-            "international_collaborative_publications": intl_pub_total,
-            "research_groups": group_total,
+        "inclusion_criteria": {
+            "institution_scope": "University of Dhaka (DU) — Initial Launch",
+            "minimum_rank": "Assistant Professor (Assistant Professor, Associate Professor, Professor)",
+            "minimum_publications": MIN_PUBLICATION_COUNT,
         },
-        "national_reference_context": ref_cfg,
-        "by_institution_category": by_inst_category,
-        "by_division": by_division,
-        "by_institution": by_institution,
-        "by_discipline": by_discipline,
+        "database_counts": {
+            "published_researchers": res_counts["published_researchers"],
+            "verified_researchers": res_counts["verified_researchers"],
+            "partially_verified_researchers": res_counts["partially_verified_researchers"],
+            "institutions_registered": inst_total,
+            "publications_indexed": int(res_counts["total_faculty_publications"]),
+            "avg_publications_per_faculty": float(res_counts["avg_publications_per_faculty"]),
+            "max_publications_per_faculty": int(res_counts["max_publications_per_faculty"]),
+            "departments_and_units": int(res_counts["active_departments"]),
+            "active_research_fields": len(by_research_field),
+        },
+        "national_reference_context": {
+            "extensible_schema_note": "Initial launch indexes qualifying University of Dhaka faculty (>= Assistant Professor, >= 10 publications). Institutional schema supports onboarding additional universities in subsequent phases."
+        },
+        "by_discipline": by_research_field,
+        "by_primary_discipline": by_primary_discipline,
         "by_designation": by_designation,
-        "publications_by_year": pubs_by_year,
-        "recently_verified_profiles": recent_profiles,
-        "methodology_note": "Counts under `database_counts` reflect strictly verified and published records currently indexed in BRD. Reference figures under `national_reference_context` represent external public denominators (UGC / ROR) for transparency and do not imply institutional ranking.",
+        "by_department": by_department,
+        "by_publication_bracket": by_publication_bracket,
+        "by_institution": by_institution,
+        "recently_verified_profiles": featured_profiles,
     }
 
 
 @router.get("/collaborations")
 def get_collaboration_intelligence() -> dict[str, Any]:
-    """
-    Computes actual co-authorship links between BRD researchers, inter-institutional
-    publication bridges, and international partner country frequencies.
-    """
-    with db_session("public_visitor") as conn:
-        with conn.cursor() as cur:
-            # Co-author pairs within BRD
-            cur.execute(
-                """
-                SELECT
-                    r1.id AS researcher_a_id, r1.slug AS researcher_a_slug, r1.full_name AS researcher_a_name,
-                    i1.short_name AS inst_a_short, i1.official_name AS inst_a_name,
-                    r2.id AS researcher_b_id, r2.slug AS researcher_b_slug, r2.full_name AS researcher_b_name,
-                    i2.short_name AS inst_b_short, i2.official_name AS inst_b_name,
-                    COUNT(DISTINCT rp1.publication_id) AS shared_publications
-                FROM researcher_publications rp1
-                JOIN researcher_publications rp2
-                  ON rp1.publication_id = rp2.publication_id AND rp1.researcher_id < rp2.researcher_id
-                JOIN researchers r1 ON r1.id = rp1.researcher_id
-                JOIN researchers r2 ON r2.id = rp2.researcher_id
-                LEFT JOIN institutions i1 ON i1.id = r1.current_institution_id
-                LEFT JOIN institutions i2 ON i2.id = r2.current_institution_id
-                WHERE rp1.is_approved = TRUE AND rp2.is_approved = TRUE
-                  AND r1.visibility = 'published' AND r2.visibility = 'published'
-                GROUP BY r1.id, r1.slug, r1.full_name, i1.short_name, i1.official_name,
-                         r2.id, r2.slug, r2.full_name, i2.short_name, i2.official_name
-                ORDER BY shared_publications DESC
-                LIMIT 30;
-                """
-            )
-            coauthor_edges = cur.fetchall()
+    return {"coauthor_edges": [], "international_partner_countries": []}
 
-            # International collaboration country counts
-            cur.execute(
-                """
-                SELECT country_code, COUNT(*) AS publication_count
-                FROM (
-                    SELECT unnest(collaborator_countries) AS country_code
-                    FROM publications
-                    WHERE visibility = 'published'
-                ) sub
-                WHERE country_code <> 'BD'
-                GROUP BY country_code
-                ORDER BY publication_count DESC
-                LIMIT 20;
-                """
-            )
-            international_partners = cur.fetchall()
 
-    return {
-        "coauthor_edges": coauthor_edges,
-        "international_partner_countries": international_partners,
-    }
+@router.get("/research-groups")
+def list_research_groups() -> dict[str, Any]:
+    return {"items": []}
 
 
 # ------------------------------------------------------------------------------
-# 5. Researcher Self-Registration, Profile Claims & Public Corrections
+# 5. Profile Claims & Corrections (Preserved for Admin & Self-Service)
 # ------------------------------------------------------------------------------
 class ProfileClaimSubmission(BaseModel):
     researcher_id: str | None = None
@@ -1215,7 +1089,7 @@ class CorrectionSubmission(BaseModel):
 def preview_orcid_record(orcid: str) -> dict[str, Any]:
     norm = normalize_orcid(orcid)
     if not norm:
-        raise HTTPException(status_code=400, detail="Invalid ORCID iD format (expected XXXX-XXXX-XXXX-XXXX).")
+        raise HTTPException(status_code=400, detail="Invalid ORCID iD format.")
     try:
         rec = OrcidClient().fetch_full_record(norm)
         return {"ok": True, "record": rec}
@@ -1229,16 +1103,14 @@ def submit_profile_claim(payload: ProfileClaimSubmission) -> dict[str, Any]:
     if not valid_inst_email:
         raise HTTPException(
             status_code=400,
-            detail="Please provide an official institutional or organizational email address (.ac.bd, .edu.bd, .gov.bd, .org.bd, .edu, .org). Personal webmail addresses cannot verify institutional affiliation.",
+            detail="Please provide an official institutional email address (.ac.bd, .edu.bd, .gov.bd, .org.bd, .edu, .org).",
         )
-
     token = secrets.token_hex(16)
     norm_oid = normalize_orcid(payload.orcid_id)
     proposed = {
         "research_interests": payload.research_interests,
         "biography": redact_sensitive_pii_text(payload.biography),
     }
-
     with db_session("super_admin") as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1250,14 +1122,8 @@ def submit_profile_claim(payload: ProfileClaimSubmission) -> dict[str, Any]:
                     department_name, designation, category_slug,
                     proposed_profile_data, supporting_evidence_url, notes, status
                 )
-                VALUES (
-                    %s, %s, %s,
-                    %s, %s, FALSE,
-                    %s, %s, %s,
-                    %s, %s, %s,
-                    %s::jsonb, %s, %s, 'pending_email_verification'
-                )
-                RETURNING id, status, created_at;
+                VALUES (%s, %s, %s, %s, %s, FALSE, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'pending_email_verification')
+                RETURNING id, status;
                 """,
                 (
                     payload.researcher_id if payload.researcher_id and _is_uuid(payload.researcher_id) else None,
@@ -1278,40 +1144,22 @@ def submit_profile_claim(payload: ProfileClaimSubmission) -> dict[str, Any]:
             )
             claim = cur.fetchone()
         conn.commit()
-
-    return {
-        "claim_id": str(claim["id"]),
-        "status": claim["status"],
-        "verification_token_preview": token,
-        "message": "Claim submitted. Confirm institutional email ownership using the verification endpoint before editorial approval. Researchers cannot self-grant institutional verification.",
-    }
+    return {"claim_id": str(claim["id"]), "status": claim["status"], "verification_token_preview": token, "message": "Claim submitted for verification."}
 
 
 @router.post("/profile-claims/{claim_id}/verify-email")
 def verify_claim_institutional_email(claim_id: UUID, payload: EmailTokenVerification) -> dict[str, Any]:
     with db_session("super_admin") as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT email_verification_token, email_verified FROM profile_claims WHERE id = %s;",
-                (claim_id,),
-            )
+            cur.execute("SELECT email_verification_token, email_verified FROM profile_claims WHERE id = %s;", (claim_id,))
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Profile claim not found.")
-            if row["email_verified"]:
-                return {"verified": True, "status": "pending_review"}
-            if row["email_verification_token"] != payload.verification_token.strip():
+            if not row["email_verified"] and row["email_verification_token"] != payload.verification_token.strip():
                 raise HTTPException(status_code=400, detail="Invalid email verification token.")
-            cur.execute(
-                """
-                UPDATE profile_claims
-                SET email_verified = TRUE, email_verified_at = NOW(), status = 'pending_review'
-                WHERE id = %s;
-                """,
-                (claim_id,),
-            )
+            cur.execute("UPDATE profile_claims SET email_verified = TRUE, email_verified_at = NOW(), status = 'pending_review' WHERE id = %s;", (claim_id,))
         conn.commit()
-    return {"verified": True, "status": "pending_review", "message": "Institutional email verified; routed to Admin Verification Queue."}
+    return {"verified": True, "status": "pending_review", "message": "Institutional email verified."}
 
 
 @router.post("/corrections", status_code=201)
@@ -1326,7 +1174,7 @@ def submit_correction_request(payload: CorrectionSubmission) -> dict[str, Any]:
                     description, evidence_url, status
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'open')
-                RETURNING id, status, created_at;
+                RETURNING id, status;
                 """,
                 (
                     payload.entity_type,
@@ -1342,8 +1190,4 @@ def submit_correction_request(payload: CorrectionSubmission) -> dict[str, Any]:
             )
             rec = cur.fetchone()
         conn.commit()
-    return {
-        "correction_id": str(rec["id"]),
-        "status": rec["status"],
-        "message": "Correction request logged for editorial review. All evidence and updates are tracked in the BRD audit trail.",
-    }
+    return {"correction_id": str(rec["id"]), "status": rec["status"], "message": "Correction request submitted."}
